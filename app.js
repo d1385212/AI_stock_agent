@@ -1,67 +1,37 @@
 /**
- * AI 台股分析 Agent
- * 整合 TWSE API、國際新聞、Gemini AI 分析
+ * AI 台股分析 Agent v3
+ * Tab: 市場總覽 | 自選股 | 個股查詢 | AI 對話
  */
 
 // ============================================
 // Configuration
 // ============================================
 const CONFIG = {
-  // CORS Proxy (Local Python Server)
   CORS_PROXY: 'http://localhost:8000/api/twse?url=',
-
-  // TWSE APIs
-  TWSE_REALTIME: 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp',
   TWSE_OPENAPI: 'https://openapi.twse.com.tw/v1',
-
-  // Gemini AI
-  GEMINI_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro:generateContent',
-
-  // News RSS sources (via rss2json)
+  GEMINI_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
   RSS2JSON: 'https://api.rss2json.com/v1/api.json',
   NEWS_FEEDS: [
-    { name: 'Reuters Business', url: 'https://www.reutersagency.com/feed/?best-topics=business-finance&post_type=best' },
+    { name: 'Reuters', url: 'https://www.reutersagency.com/feed/?best-topics=business-finance&post_type=best' },
     { name: 'CNBC', url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114' },
     { name: '經濟日報', url: 'https://money.udn.com/rssfeed/news/1001/5591/rss2.xml' },
   ],
-
-  // 預設追蹤的熱門台股
-  HOT_STOCKS: [
-    'tse_2330.tw', // 台積電
-    'tse_2317.tw', // 鴻海
-    'tse_2454.tw', // 聯發科
-    'tse_2308.tw', // 台達電
-    'tse_3711.tw', // 日月光投控
-    'tse_2881.tw', // 富邦金
-    'tse_2882.tw', // 國泰金
-    'tse_2303.tw', // 聯電
-    'tse_2412.tw', // 中華電
-    'tse_2886.tw', // 兆豐金
-    'tse_3008.tw', // 大立光
-    'tse_2891.tw', // 中信金
-  ],
-
-  // Refresh interval (ms)
-  REFRESH_INTERVAL: 60000, // 1 minute
+  HOT_STOCKS: ['2330','2317','2454','2308','3711','2881','2882','2303','2412','2886','3008','2891'],
+  REFRESH_INTERVAL: 60000,
 };
 
 // ============================================
-// Utility Helpers
+// Utils
 // ============================================
 const Utils = {
-  /** Format number with commas */
   formatNumber(num) {
     if (num === null || num === undefined || isNaN(num)) return '--';
     return Number(num).toLocaleString('zh-TW');
   },
-
-  /** Format to fixed decimals */
-  formatDecimal(num, decimals = 2) {
-    if (num === null || num === undefined || isNaN(num)) return '--';
-    return Number(num).toFixed(decimals);
+  formatDecimal(num, d = 2) {
+    if (num === null || num === undefined || isNaN(num) || num === '--') return '--';
+    return Number(num).toFixed(d);
   },
-
-  /** Format volume to 億 */
   formatVolume(vol) {
     if (!vol || isNaN(vol)) return '--';
     const v = Number(vol);
@@ -69,104 +39,59 @@ const Utils = {
     if (v >= 1e4) return (v / 1e4).toFixed(1) + ' 萬';
     return v.toLocaleString();
   },
-
-  /** Format volume (shares) to 張 */
   formatShares(vol) {
-    if (!vol || isNaN(vol)) return '--';
+    if (!vol || vol === '--' || isNaN(Number(vol))) return '--';
     const v = Number(vol);
-    if (v >= 1e8) return (v / 1e8).toFixed(2) + ' 億';
-    if (v >= 1e4) return (v / 1e4).toFixed(0) + ' 萬';
-    return v.toLocaleString();
+    if (v >= 10000) return (v / 10000).toFixed(1) + ' 萬張';
+    return Math.round(v).toLocaleString() + ' 張';
   },
-
-  /** Get direction class (up/down/flat) */
   getDirection(change) {
     const c = Number(change);
     if (c > 0) return 'up';
     if (c < 0) return 'down';
     return 'flat';
   },
-
-  /** Format direction symbol */
   getArrow(change) {
     const c = Number(change);
     if (c > 0) return '▲';
     if (c < 0) return '▼';
     return '－';
   },
-
-  /** Get current time string */
-  now() {
-    return new Date().toLocaleString('zh-TW', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
-  },
-
-  /** Full timestamp */
   timestamp() {
     return new Date().toLocaleString('zh-TW', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
     });
   },
-
-  /** Time ago */
   timeAgo(dateStr) {
     try {
-      const date = new Date(dateStr);
-      const now = new Date();
-      const diffMs = now - date;
-      const minutes = Math.floor(diffMs / 60000);
-      if (minutes < 1) return '剛剛';
-      if (minutes < 60) return `${minutes} 分鐘前`;
-      const hours = Math.floor(minutes / 60);
-      if (hours < 24) return `${hours} 小時前`;
-      const days = Math.floor(hours / 24);
-      return `${days} 天前`;
-    } catch {
-      return '';
-    }
+      const diff = Date.now() - new Date(dateStr).getTime();
+      const m = Math.floor(diff / 60000);
+      if (m < 1) return '剛剛';
+      if (m < 60) return `${m} 分鐘前`;
+      const h = Math.floor(m / 60);
+      if (h < 24) return `${h} 小時前`;
+      return `${Math.floor(h / 24)} 天前`;
+    } catch { return ''; }
   },
-
-  /** Check if market is open (Mon-Fri, 9:00-13:30 TST) */
   isMarketOpen() {
     const now = new Date();
     const day = now.getDay();
-    const hour = now.getHours();
-    const minute = now.getMinutes();
-    const timeNum = hour * 100 + minute;
-    return day >= 1 && day <= 5 && timeNum >= 900 && timeNum <= 1330;
-  },
-
-  /** Debounce */
-  debounce(fn, delay) {
-    let timer;
-    return (...args) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => fn(...args), delay);
-    };
+    const t = now.getHours() * 100 + now.getMinutes();
+    return day >= 1 && day <= 5 && t >= 900 && t <= 1330;
   },
 };
 
 // ============================================
-// Toast Notification System
+// Toast
 // ============================================
 class Toast {
   static show(message, type = 'info', duration = 4000) {
     const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-
     const icons = { success: '✅', error: '❌', info: 'ℹ️', warning: '⚠️' };
     toast.innerHTML = `<span>${icons[type] || 'ℹ️'}</span><span>${message}</span>`;
-
     container.appendChild(toast);
     setTimeout(() => {
       toast.style.animation = 'toastOut 0.3s ease forwards';
@@ -180,116 +105,221 @@ class Toast {
 // ============================================
 class ApiKeyManager {
   static KEY = 'gemini_api_key';
+  static get() { return localStorage.getItem(this.KEY) || ''; }
+  static set(key) { localStorage.setItem(this.KEY, key.trim()); }
+  static has() { return !!this.get(); }
+}
 
-  static get() {
-    return localStorage.getItem(this.KEY) || '';
+// ============================================
+// Watchlist Manager
+// ============================================
+class WatchlistManager {
+  static STORAGE_KEY = 'tw_watchlist_v2';
+
+  static defaultGroups() {
+    return [
+      { id: 'default', name: '我的自選', stocks: [] },
+      { id: 'semi', name: '半導體', stocks: ['2330', '2454', '2303'] },
+      { id: 'finance', name: '金融股', stocks: ['2881', '2882', '2886'] },
+      { id: 'etf', name: 'ETF', stocks: [] },
+    ];
   }
 
-  static set(key) {
-    localStorage.setItem(this.KEY, key.trim());
+  static load() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (Array.isArray(data) && data.length > 0) return data;
+      }
+    } catch {}
+    return this.defaultGroups();
   }
 
-  static has() {
-    return !!this.get();
+  static save(groups) {
+    localStorage.setItem(this.STORAGE_KEY, JSON.stringify(groups));
   }
 
-  static clear() {
-    localStorage.removeItem(this.KEY);
+  static getGroups() { return this.load(); }
+
+  static addGroup(name) {
+    const groups = this.load();
+    const id = 'g_' + Date.now();
+    groups.push({ id, name: name.trim(), stocks: [] });
+    this.save(groups);
+    return id;
+  }
+
+  static deleteGroup(groupId) {
+    const groups = this.load().filter(g => g.id !== groupId);
+    this.save(groups);
+  }
+
+  static addStock(groupId, code) {
+    const groups = this.load();
+    const group = groups.find(g => g.id === groupId);
+    if (!group) return false;
+    if (!group.stocks.includes(code)) {
+      group.stocks.push(code);
+      this.save(groups);
+      return true;
+    }
+    return false; // already in
+  }
+
+  static removeStock(groupId, code) {
+    const groups = this.load();
+    const group = groups.find(g => g.id === groupId);
+    if (!group) return;
+    group.stocks = group.stocks.filter(s => s !== code);
+    this.save(groups);
+  }
+
+  static isInGroup(groupId, code) {
+    const groups = this.load();
+    const group = groups.find(g => g.id === groupId);
+    return group ? group.stocks.includes(code) : false;
+  }
+
+  static totalCount() {
+    return this.load().reduce((sum, g) => sum + g.stocks.length, 0);
   }
 }
 
 // ============================================
-// TWSE Stock API
+// Stock API — TWSE / TPEX Official
 // ============================================
 class StockAPI {
-  /**
-   * Fetch real-time data for given stock codes
-   * @param {string[]} codes - e.g. ['tse_2330.tw', 'tse_t00.tw']
-   */
-  static async getRealtime(codes) {
-    const query = codes.join('|');
-    const url = `${CONFIG.TWSE_REALTIME}?ex_ch=${query}&json=1&delay=0&_=${Date.now()}`;
-    try {
-      const proxyUrl = CONFIG.CORS_PROXY + encodeURIComponent(url);
-      const res = await fetch(proxyUrl);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!data || data.msgArray === undefined) throw new Error('Invalid response');
-      return data.msgArray || [];
-    } catch (err) {
-      console.warn('TWSE Realtime API failed:', err);
-      return [];
-    }
+  static async proxyFetch(url) {
+    const proxyUrl = CONFIG.CORS_PROXY + encodeURIComponent(url);
+    const res = await fetch(proxyUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
   }
 
-  /**
-   * Get TAIEX index data
-   */
   static async getIndex() {
-    const data = await this.getRealtime(['tse_t00.tw']);
-    if (data && data.length > 0) return data[0];
+    try {
+      const url = `${CONFIG.TWSE_OPENAPI}/exchangeReport/FMTQIK`;
+      const data = await this.proxyFetch(url);
+      if (data && data.length > 0) {
+        const latest = data[data.length - 1];
+        const indexVal = parseFloat(latest.TAIEX?.replace(/,/g, '') || 0);
+        const change = parseFloat(latest.Change?.replace(/,/g, '') || 0);
+        const tradeVal = parseFloat(latest.TradeValue?.replace(/,/g, '') || 0);
+        return {
+          c: 'TAIEX', n: '加權指數',
+          z: indexVal.toFixed(2),
+          y: (indexVal - change).toFixed(2),
+          v: (tradeVal / 1e8).toFixed(2),
+        };
+      }
+    } catch (err) {
+      console.warn('TWSE index API failed:', err);
+    }
+    try {
+      const url = 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0';
+      const data = await this.proxyFetch(url);
+      const item = data?.msgArray?.[0];
+      if (item) return { c: 'TAIEX', n: '加權指數', z: item.z || item.y || '--', y: item.y || '--', v: item.v || '--' };
+    } catch {}
     return null;
   }
 
-  /**
-   * Get hot stocks data
-   */
+  static async getRealtimeByTWSE(codes) {
+    if (!codes || codes.length === 0) return [];
+    const tseCodes = codes.map(c => `tse_${c}.tw`).join('|');
+    const otcCodes = codes.map(c => `otc_${c}.tw`).join('|');
+    const exCh = `${tseCodes}|${otcCodes}`;
+    const url = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(exCh)}&json=1&delay=0`;
+    const data = await this.proxyFetch(url);
+    const items = data?.msgArray || [];
+    return items
+      .filter(item => item.c && item.c.trim() !== '' && item.z && item.z !== '-' && item.z !== '--')
+      .map(item => ({
+        c: item.c, n: item.n || item.c,
+        z: item.z, y: item.y || '--',
+        o: item.o || '--', h: item.h || '--',
+        l: item.l || '--', v: item.v || '--',
+        ex: item.ex || 'tse',
+      }));
+  }
+
+  static async getClosingPrices(codes) {
+    try {
+      const url = `${CONFIG.TWSE_OPENAPI}/exchangeReport/STOCK_DAY_ALL`;
+      const data = await this.proxyFetch(url);
+      if (!Array.isArray(data)) return [];
+      return data.filter(item => codes.includes(item.Code)).map(item => ({
+        c: item.Code, n: item.Name,
+        z: item.ClosingPrice?.replace(/,/g, '') || '--',
+        y: item.OpeningPrice?.replace(/,/g, '') || '--',
+        o: item.OpeningPrice?.replace(/,/g, '') || '--',
+        h: item.HighestPrice?.replace(/,/g, '') || '--',
+        l: item.LowestPrice?.replace(/,/g, '') || '--',
+        v: item.TradeVolume?.replace(/,/g, '') || '--',
+      }));
+    } catch { return []; }
+  }
+
   static async getHotStocks() {
-    return this.getRealtime(CONFIG.HOT_STOCKS);
+    try {
+      const data = await this.getRealtimeByTWSE(CONFIG.HOT_STOCKS);
+      if (data && data.length > 0) return data;
+    } catch {}
+    return this.getClosingPrices(CONFIG.HOT_STOCKS);
   }
 
-  /**
-   * Search a specific stock
-   */
   static async searchStock(code) {
-    const prefix = code.startsWith('tse_') ? code : `tse_${code}.tw`;
-    const data = await this.getRealtime([prefix]);
-    // Also try OTC
-    if (!data || data.length === 0) {
-      const otcPrefix = `otc_${code}.tw`;
-      return this.getRealtime([otcPrefix]);
-    }
-    return data;
+    const cleanCode = code.replace(/^(tse_|otc_)/i, '').replace(/\.(TW|TWO)$/i, '').trim();
+    try {
+      const data = await this.getRealtimeByTWSE([cleanCode]);
+      if (data && data.length > 0) return [data[0]];
+    } catch {}
+    const closing = await this.getClosingPrices([cleanCode]);
+    if (closing.length > 0) return [closing[0]];
+    return [];
   }
 
-
+  static async getStocksData(codes) {
+    if (!codes || codes.length === 0) return [];
+    try {
+      const data = await this.getRealtimeByTWSE(codes);
+      if (data && data.length > 0) {
+        // fill missing codes from closing if needed
+        const found = new Set(data.map(d => d.c));
+        const missing = codes.filter(c => !found.has(c));
+        if (missing.length > 0) {
+          const closing = await this.getClosingPrices(missing);
+          return [...data, ...closing];
+        }
+        return data;
+      }
+    } catch {}
+    return this.getClosingPrices(codes);
+  }
 }
 
 // ============================================
-// News API (via RSS feeds)
+// News Service
 // ============================================
 class NewsService {
   static async fetchNews() {
     const allNews = [];
-
-    // Try multiple RSS feeds
     for (const feed of CONFIG.NEWS_FEEDS) {
       try {
         const url = `${CONFIG.RSS2JSON}?rss_url=${encodeURIComponent(feed.url)}`;
         const res = await fetch(url);
         const data = await res.json();
         if (data.items) {
-          data.items.forEach(item => {
-            allNews.push({
-              title: item.title,
-              link: item.link,
-              source: feed.name,
-              pubDate: item.pubDate,
-              description: item.description?.replace(/<[^>]*>/g, '').substring(0, 150) || '',
-            });
-          });
+          data.items.forEach(item => allNews.push({
+            title: item.title, link: item.link,
+            source: feed.name, pubDate: item.pubDate,
+            description: item.description?.replace(/<[^>]*>/g, '').substring(0, 150) || '',
+          }));
         }
-      } catch (err) {
-        console.warn(`News feed failed (${feed.name}):`, err);
-      }
+      } catch {}
     }
-
-    // If no news from RSS, use fallback
-    if (allNews.length === 0) {
-      return this.getFallbackNews();
-    }
-
-    // Sort by date (newest first) and limit
+    if (allNews.length === 0) return this.getFallbackNews();
     allNews.sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));
     return allNews.slice(0, 15);
   }
@@ -297,393 +327,805 @@ class NewsService {
   static getFallbackNews() {
     const now = new Date();
     return [
-      { title: '聯準會暗示可能暫停升息，全球市場反應正面', source: 'Reuters', pubDate: new Date(now - 3600000).toISOString(), link: '#', description: '美國聯邦準備理事會在最新政策聲明中暗示，考慮到通膨持續放緩及就業市場表現穩定...' },
-      { title: 'AI 晶片需求持續增長，半導體產業前景看好', source: 'CNBC', pubDate: new Date(now - 7200000).toISOString(), link: '#', description: '隨著生成式AI應用蓬勃發展，全球對高端AI晶片的需求持續上升...' },
-      { title: '中國製造業PMI回升至50以上，經濟復甦信號增強', source: 'Reuters', pubDate: new Date(now - 10800000).toISOString(), link: '#', description: '最新數據顯示，中國5月份製造業採購經理人指數回升至擴張區間...' },
-      { title: '日本央行維持超寬鬆貨幣政策，日圓持續走弱', source: 'CNBC', pubDate: new Date(now - 14400000).toISOString(), link: '#', description: '日本央行宣布維持現有貨幣政策不變，與全球其他主要央行的緊縮路徑形成鮮明對比...' },
-      { title: '台積電法說會重申全年營收目標，外資看好', source: '經濟日報', pubDate: new Date(now - 18000000).toISOString(), link: '#', description: '台積電在最新法說會中表示，受惠於AI及高效能運算需求強勁...' },
-      { title: '歐洲央行決議維持利率不變，關注通膨走勢', source: 'Reuters', pubDate: new Date(now - 21600000).toISOString(), link: '#', description: '歐洲央行在最新貨幣政策會議中決定維持主要再融資利率不變...' },
-      { title: '全球電動車銷量創新高，供應鏈持續受益', source: 'CNBC', pubDate: new Date(now - 25200000).toISOString(), link: '#', description: '根據最新統計，2026年第一季全球電動車銷量年增超過40%...' },
-      { title: '美中貿易談判取得進展，關稅風險降低', source: 'Reuters', pubDate: new Date(now - 28800000).toISOString(), link: '#', description: '據知情人士透露，美中兩國在最新一輪貿易談判中在多個議題上取得共識...' },
-      { title: '原油價格因地緣政治緊張而上漲', source: 'CNBC', pubDate: new Date(now - 32400000).toISOString(), link: '#', description: '受中東地緣政治局勢影響，國際原油價格近期出現明顯上漲...' },
-      { title: '台灣外銷訂單連續增長，半導體表現亮眼', source: '經濟日報', pubDate: new Date(now - 36000000).toISOString(), link: '#', description: '經濟部公布最新外銷訂單統計，受惠於全球AI需求帶動...' },
+      { title: '聯準會暗示可能暫停升息，全球市場反應正面', source: 'Reuters', pubDate: new Date(now - 3600000).toISOString(), link: '#', description: '美聯儲最新政策聲明暗示通膨持續放緩，升息週期可能接近尾聲...' },
+      { title: 'AI 晶片需求持續增長，台積電先進製程滿載', source: 'CNBC', pubDate: new Date(now - 7200000).toISOString(), link: '#', description: '生成式AI應用蓬勃發展，Nvidia、AMD訂單持續湧入...' },
+      { title: '中國製造業PMI回升，亞股普遍走強', source: 'Reuters', pubDate: new Date(now - 10800000).toISOString(), link: '#', description: '中國5月PMI數據優於預期，帶動亞太股市普遍上漲...' },
+      { title: '日圓持續走弱，日本央行態度成市場焦點', source: 'CNBC', pubDate: new Date(now - 14400000).toISOString(), link: '#', description: '日圓兌美元持續在低位震盪，市場關注日銀政策動向...' },
+      { title: '台積電法說會重申全年目標，外資上調評等', source: '經濟日報', pubDate: new Date(now - 18000000).toISOString(), link: '#', description: '台積電在法說會維持全年美元營收成長展望，多家外資上調目標價...' },
+      { title: '美股科技股領漲，那斯達克指數再創高', source: 'CNBC', pubDate: new Date(now - 21600000).toISOString(), link: '#', description: '受AI需求樂觀情緒驅動，那斯達克綜合指數本周持續走高...' },
     ];
   }
 }
 
 // ============================================
-// Gemini AI Service
+// Gemini AI Service (upgraded for chat)
 // ============================================
 class GeminiAI {
-  static async analyze(stockData, newsData) {
-    const apiKey = ApiKeyManager.get();
-    if (!apiKey) {
-      throw new Error('請先設定 Gemini API Key');
+  static buildSystemContext(stockData, newsData) {
+    const now = new Date().toLocaleString('zh-TW');
+    let context = `你是一位具有豐富經驗的台股投資分析師，熟悉技術分析、基本面分析與總體經濟。現在時間是 ${now}。\n\n`;
+    context += `【重要分析原則】\n`;
+    context += `1. 必須客觀分析，同時提出利多與利空因素，不可單方向唱多或唱空\n`;
+    context += `2. 所有建議須附上風險提醒\n`;
+    context += `3. 分析要涵蓋：技術面、基本面、籌碼面、宏觀經濟、地緣政治等多個維度\n`;
+    context += `4. 明確標示不確定性，避免過度自信的預測\n\n`;
+
+    if (stockData?.index) {
+      const idx = stockData.index;
+      const change = (parseFloat(idx.z) - parseFloat(idx.y)).toFixed(2);
+      const changePct = ((parseFloat(change) / parseFloat(idx.y)) * 100).toFixed(2);
+      context += `【台股即時數據 — ${now}】\n`;
+      context += `加權指數：${idx.z} 點（${change > 0 ? '+' : ''}${change}，${changePct}%），成交量：${idx.v} 億元\n\n`;
     }
 
-    // Build the analysis prompt
-    const prompt = this.buildPrompt(stockData, newsData);
-    const url = `${CONFIG.GEMINI_ENDPOINT}?key=${apiKey}`;
+    if (stockData?.hotStocks?.length > 0) {
+      context += `【熱門個股表現】\n`;
+      stockData.hotStocks.forEach(s => {
+        const chg = (parseFloat(s.z) - parseFloat(s.y)).toFixed(2);
+        const pct = ((parseFloat(chg) / parseFloat(s.y)) * 100).toFixed(2);
+        context += `${s.n}(${s.c})：${s.z} 元（${chg >= 0 ? '+' : ''}${chg}，${pct}%）\n`;
+      });
+      context += '\n';
+    }
 
-    const response = await fetch(url, {
+    if (newsData?.length > 0) {
+      context += `【最新國際財經新聞】\n`;
+      newsData.slice(0, 8).forEach((n, i) => {
+        context += `${i + 1}. [${n.source}] ${n.title}\n`;
+        if (n.description) context += `   ${n.description.substring(0, 80)}\n`;
+      });
+      context += '\n';
+    }
+
+    context += `【影響台股的關鍵宏觀因素（請在分析中一一評估）】\n`;
+    context += `- 美國：Fed利率政策、美股走勢（S&P500、納斯達克）、美元指數\n`;
+    context += `- 亞洲：日圓匯率與日本央行政策、韓元走勢、南韓半導體競爭\n`;
+    context += `- 中國：中美貿易關係、中國經濟數據、紅色供應鏈壓力\n`;
+    context += `- 台灣本地：外資買賣超、融資餘額、主力動向、台幣匯率\n`;
+    context += `- 產業鏈：AI晶片需求、HBM記憶體、CoWoS先進封裝、電動車\n`;
+    context += `- 地緣政治：台海情勢、美中科技戰、出口管制\n`;
+    context += `- 商品：原油價格、銅價、DRAM現貨報價\n\n`;
+
+    return context;
+  }
+
+  static async chat(messages, stockData, newsData) {
+    const apiKey = ApiKeyManager.get();
+    if (!apiKey) throw new Error('請先設定 Gemini API Key');
+
+    const systemContext = this.buildSystemContext(stockData, newsData);
+    const systemMsg = { role: 'user', parts: [{ text: systemContext + '\n以下是對話內容，請根據上述背景資訊回答問題：' }] };
+    const systemAck = { role: 'model', parts: [{ text: '明白，我已了解當前市場背景資訊，將客觀、多角度地分析您的問題。' }] };
+
+    const contents = [systemMsg, systemAck, ...messages.map(m => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.content }],
+    }))];
+
+    const url = `${CONFIG.GEMINI_ENDPOINT}?key=${apiKey}`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{
-          parts: [{ text: prompt }]
-        }],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 4096,
-        },
+        contents,
+        generationConfig: { temperature: 0.75, maxOutputTokens: 4096 },
       }),
     });
 
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      const errMsg = errData?.error?.message || `HTTP ${response.status}`;
-      throw new Error(`Gemini API 錯誤：${errMsg}`);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(`Gemini API 錯誤：${errData?.error?.message || `HTTP ${res.status}`}`);
     }
-
-    const data = await response.json();
+    const data = await res.json();
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) throw new Error('Gemini 回應為空');
-
     return text;
   }
 
-  static buildPrompt(stockData, newsData) {
-    const now = new Date().toLocaleString('zh-TW');
-
-    // Format stock data
-    let stockInfo = '【台股即時數據】\n';
-    if (stockData.index) {
-      const idx = stockData.index;
-      const change = (parseFloat(idx.z) - parseFloat(idx.y)).toFixed(2);
-      const changePercent = ((change / parseFloat(idx.y)) * 100).toFixed(2);
-      stockInfo += `加權指數：${idx.z} 點（${change > 0 ? '+' : ''}${change}，${changePercent}%）\n`;
-      stockInfo += `成交量：${idx.v} 億元\n`;
-    }
-
-    if (stockData.hotStocks && stockData.hotStocks.length > 0) {
-      stockInfo += '\n【熱門個股表現】\n';
-      stockData.hotStocks.forEach(stock => {
-        const change = (parseFloat(stock.z) - parseFloat(stock.y)).toFixed(2);
-        const changePercent = ((change / parseFloat(stock.y)) * 100).toFixed(2);
-        stockInfo += `${stock.n}(${stock.c})：${stock.z} 元（${change > 0 ? '+' : ''}${change}，${changePercent}%）\n`;
-      });
-    }
-
-    // Format news
-    let newsInfo = '\n【國際財經新聞摘要】\n';
-    if (newsData && newsData.length > 0) {
-      newsData.slice(0, 10).forEach((news, i) => {
-        newsInfo += `${i + 1}. [${news.source}] ${news.title}\n`;
-        if (news.description) {
-          newsInfo += `   摘要：${news.description.substring(0, 100)}\n`;
-        }
-      });
-    }
-
-    return `你是一位專業的台股金融分析師兼國際情勢分析專家。現在時間是 ${now}。
-
-以下是當前台股數據和國際財經新聞：
-
-${stockInfo}
-${newsInfo}
-
-請根據以上資訊，提供一份完整的台股走勢分析報告，內容需包含：
+  // One-shot analysis for market overview tab
+  static async analyzeMarket(stockData, newsData) {
+    const systemContext = this.buildSystemContext(stockData, newsData);
+    const prompt = systemContext + `
+請根據以上資訊，提供一份完整的台股走勢分析報告，內容必須包含：
 
 1. 📊 **大盤走勢評估**
    - 當前大盤表現分析（漲跌原因）
-   - 成交量意義解讀
+   - 量能意義解讀
 
-2. 🔥 **重點個股分析**
-   - 挑選 3-5 檔關鍵個股分析其走勢
-   - 產業類股表現概述
+2. 🔥 **重點個股分析**（選 3-5 檔）
+   - 各股走勢分析
+   - 產業類股表現
 
-3. 🌍 **國際情勢影響**
-   - 國際新聞對台股的影響評估
-   - 美股、中國市場、地緣政治等因素
+3. 🌍 **國際情勢影響**（必須涵蓋：Fed、美股、日圓、中美關係、地緣政治）
 
-4. 📈 **短期走勢預測**（未來 1-5 個交易日）
-   - 支撐位與壓力位預估
-   - 可能的走勢情境分析
+4. 📈 **短期走勢預測**（1-5 個交易日）
+   - 樂觀情境（需要哪些條件）
+   - 悲觀情境（風險因素）
+   - 支撐位與壓力位
 
-5. 💡 **投資建議**
-   - 操作策略建議（多/空/觀望）
-   - 值得關注的產業或個股
-   - 風險提醒
+5. 💡 **操作建議**
+   - 積極型投資人建議
+   - 穩健型投資人建議
+   - 保守型投資人建議
+   - 主要風險事項
 
-請用繁體中文回答，語氣專業但易懂。分析要有深度且具備邏輯性。
+⚠️ 請在報告末尾附上免責聲明，說明此分析僅供參考，不構成投資建議，投資人應自行評估風險。
 
-⚠️ 提醒：請在報告末尾加上免責聲明，說明此分析僅供參考，不構成投資建議。`;
+請以繁體中文回答，語氣專業，分析深入且客觀。`;
+
+    return this.chat([{ role: 'user', content: prompt }], null, null);
+  }
+
+  // One-shot analysis for specific stock
+  static async analyzeStock(stockInfo, stockData, newsData) {
+    const systemContext = this.buildSystemContext(stockData, newsData);
+    const stockDesc = stockInfo
+      ? `${stockInfo.n}（代號：${stockInfo.c}）現價：${stockInfo.z} 元，昨收：${stockInfo.y} 元，開盤：${stockInfo.o}，最高：${stockInfo.h}，最低：${stockInfo.l}，成交量：${stockInfo.v} 張`
+      : '（股票資訊載入中）';
+
+    const prompt = systemContext + `
+請針對以下個股進行深度分析：
+${stockDesc}
+
+請包含：
+1. 📊 **技術面分析**
+   - 當日走勢解讀（高低點、量價關係）
+   - 支撐位與壓力位（盡量給出具體數字）
+
+2. 🏢 **公司基本面**
+   - 該公司在台股的地位與主要業務
+   - 近期重要消息（配合新聞背景）
+
+3. 🌍 **外部環境因素**
+   - 哪些宏觀因素對此股影響最大？
+   - 產業鏈上下游狀況
+
+4. 📈 **多空情境分析**
+   - 上漲情境與觸發條件
+   - 下跌情境與風險因素
+
+5. 💡 **操作參考**
+   - 短線、中線操作思路各為何？
+   - 值得注意的關鍵觀察點
+
+⚠️ 請在分析末尾加上免責聲明。
+請以繁體中文回答，語氣專業但易懂。`;
+
+    return this.chat([{ role: 'user', content: prompt }], null, null);
+  }
+
+  static formatResponse(text) {
+    return text
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/^### (.+)$/gm, '<h5>$1</h5>')
+      .replace(/^## (.+)$/gm, '<h5>$1</h5>')
+      .replace(/^# (.+)$/gm, '<h5>$1</h5>')
+      .replace(/^[-*] (.+)$/gm, '• $1')
+      .replace(/\n/g, '<br>');
   }
 }
 
 // ============================================
-// Dashboard Renderer
+// Tab Controller
+// ============================================
+class TabController {
+  constructor() {
+    this.currentTab = 'overview';
+    this.tabs = ['overview', 'watchlist', 'search', 'chat'];
+  }
+
+  init() {
+    this.tabs.forEach(tab => {
+      const btn = document.getElementById(`tab-btn-${tab}`);
+      if (btn) btn.addEventListener('click', () => this.switchTo(tab));
+    });
+  }
+
+  switchTo(tab) {
+    if (this.currentTab === tab) return;
+    // Deactivate current
+    document.getElementById(`tab-btn-${this.currentTab}`)?.classList.remove('active');
+    document.getElementById(`pane-${this.currentTab}`)?.classList.add('hidden');
+    // Activate new
+    this.currentTab = tab;
+    document.getElementById(`tab-btn-${tab}`)?.classList.add('active');
+    document.getElementById(`pane-${tab}`)?.classList.remove('hidden');
+  }
+
+  goTo(tab) { this.switchTo(tab); }
+}
+
+// ============================================
+// Dashboard (Tab 1: 市場總覽)
 // ============================================
 class Dashboard {
   constructor() {
     this.stockData = { index: null, hotStocks: [] };
     this.newsData = [];
-    this.refreshInterval = null;
   }
 
-  // ---------- Market Index ----------
   renderIndex(data) {
     if (!data) return;
-
-    const indexValue = document.getElementById('indexValue');
-    const indexChange = document.getElementById('indexChange');
-    const indexCard = document.getElementById('indexCard');
-
     const currentPrice = parseFloat(data.z);
     const prevClose = parseFloat(data.y);
     const change = currentPrice - prevClose;
-    const changePercent = (change / prevClose * 100);
+    const changePct = (change / prevClose * 100);
     const dir = Utils.getDirection(change);
 
-    indexValue.textContent = Utils.formatNumber(currentPrice);
-    indexValue.className = `stat-value ${dir}`;
-
-    const arrow = Utils.getArrow(change);
-    indexChange.textContent = `${arrow} ${Math.abs(change).toFixed(2)}（${change >= 0 ? '+' : ''}${changePercent.toFixed(2)}%）`;
-    indexChange.className = `stat-change ${dir}`;
-
-    indexCard.className = `stat-card ${dir === 'flat' ? 'neutral' : dir}`;
-    indexValue.classList.add('tick-animate');
-    setTimeout(() => indexValue.classList.remove('tick-animate'), 400);
+    document.getElementById('indexValue').textContent = Utils.formatNumber(currentPrice);
+    document.getElementById('indexValue').className = `stat-value ${dir}`;
+    document.getElementById('indexChange').textContent = `${Utils.getArrow(change)} ${Math.abs(change).toFixed(2)}（${change >= 0 ? '+' : ''}${changePct.toFixed(2)}%）`;
+    document.getElementById('indexChange').className = `stat-change ${dir}`;
+    document.getElementById('indexCard').className = `stat-card ${dir === 'flat' ? 'neutral' : dir}`;
   }
 
   renderVolume(data) {
     if (!data) return;
-    const volumeValue = document.getElementById('volumeValue');
-    const volumeDesc = document.getElementById('volumeDesc');
-
     const vol = parseFloat(data.v);
-    volumeValue.textContent = Utils.formatNumber(vol);
-    volumeValue.classList.add('tick-animate');
-    setTimeout(() => volumeValue.classList.remove('tick-animate'), 400);
-
-    // Simple volume assessment
-    if (vol > 4000) {
-      volumeDesc.textContent = '🔥 爆量交易';
-      volumeDesc.className = 'stat-change up';
-    } else if (vol > 2500) {
-      volumeDesc.textContent = '📊 量能正常';
-      volumeDesc.className = 'stat-change';
-    } else {
-      volumeDesc.textContent = '📉 量縮觀望';
-      volumeDesc.className = 'stat-change down';
-    }
+    const el = document.getElementById('volumeValue');
+    el.textContent = isNaN(vol) ? data.v : Utils.formatNumber(vol);
+    const desc = document.getElementById('volumeDesc');
+    if (vol > 4000) { desc.textContent = '🔥 爆量交易'; desc.className = 'stat-change up'; }
+    else if (vol > 2500) { desc.textContent = '📊 量能正常'; desc.className = 'stat-change'; }
+    else { desc.textContent = '📉 量縮觀望'; desc.className = 'stat-change down'; }
   }
 
   renderUpDown(hotStocks) {
-    const upDownValue = document.getElementById('upDownValue');
-    const upDownDesc = document.getElementById('upDownDesc');
-    const upDownCard = document.getElementById('upDownCard');
-
     let up = 0, down = 0, flat = 0;
     hotStocks.forEach(s => {
-      const change = parseFloat(s.z) - parseFloat(s.y);
-      if (change > 0) up++;
-      else if (change < 0) down++;
-      else flat++;
+      const c = parseFloat(s.z) - parseFloat(s.y);
+      if (c > 0) up++; else if (c < 0) down++; else flat++;
     });
-
-    upDownValue.textContent = `${up} / ${down}`;
-    upDownDesc.textContent = `上漲 ${up} / 下跌 ${down} / 平盤 ${flat}`;
-
-    if (up > down) {
-      upDownCard.className = 'stat-card up';
-      upDownDesc.className = 'stat-change up';
-    } else if (down > up) {
-      upDownCard.className = 'stat-card down';
-      upDownDesc.className = 'stat-change down';
-    } else {
-      upDownCard.className = 'stat-card neutral';
-      upDownDesc.className = 'stat-change';
-    }
+    document.getElementById('upDownValue').textContent = `${up} / ${down}`;
+    document.getElementById('upDownDesc').textContent = `上漲 ${up} / 下跌 ${down} / 平盤 ${flat}`;
+    const card = document.getElementById('upDownCard');
+    const desc = document.getElementById('upDownDesc');
+    if (up > down) { card.className = 'stat-card up'; desc.className = 'stat-change up'; }
+    else if (down > up) { card.className = 'stat-card down'; desc.className = 'stat-change down'; }
+    else { card.className = 'stat-card neutral'; desc.className = 'stat-change'; }
   }
 
   renderTime() {
-    const timeValue = document.getElementById('timeValue');
-    timeValue.textContent = Utils.timestamp();
+    document.getElementById('timeValue').textContent = Utils.timestamp();
   }
 
-  // ---------- Hot Stocks Table ----------
   renderHotStocks(stocks) {
     const tbody = document.getElementById('hotStocksBody');
     if (!stocks || stocks.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><div class="empty-state-icon">📈</div><div class="empty-state-text">暫無數據</div></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-state-icon">📈</div><div class="empty-state-text">暫無數據</div></div></td></tr>';
       return;
     }
-
-    // Sort by absolute change percent
     const sorted = [...stocks].sort((a, b) => {
-      const chgA = Math.abs((parseFloat(a.z) - parseFloat(a.y)) / parseFloat(a.y));
-      const chgB = Math.abs((parseFloat(b.z) - parseFloat(b.y)) / parseFloat(b.y));
-      return chgB - chgA;
+      const ca = Math.abs((parseFloat(a.z) - parseFloat(a.y)) / parseFloat(a.y));
+      const cb = Math.abs((parseFloat(b.z) - parseFloat(b.y)) / parseFloat(b.y));
+      return cb - ca;
     });
-
-    tbody.innerHTML = sorted.map(stock => {
-      const price = parseFloat(stock.z);
-      const prevClose = parseFloat(stock.y);
-      const change = price - prevClose;
-      const changePercent = (change / prevClose * 100);
+    tbody.innerHTML = sorted.map(s => {
+      const price = parseFloat(s.z);
+      const prev = parseFloat(s.y);
+      const change = price - prev;
+      const pct = (change / prev * 100);
       const dir = Utils.getDirection(change);
       const arrow = Utils.getArrow(change);
-
       return `
-        <tr class="stock-row" data-code="${stock.c}">
-          <td>
-            <div class="stock-name">${stock.n}</div>
-            <div class="stock-code">${stock.c}</div>
-          </td>
-          <td class="stock-price" style="color: var(--stock-${dir === 'flat' ? 'flat' : dir})">${Utils.formatDecimal(price)}</td>
-          <td>
-            <div class="stock-change-cell ${dir}">
-              ${arrow} ${Math.abs(change).toFixed(2)} (${change >= 0 ? '+' : ''}${changePercent.toFixed(2)}%)
-            </div>
-          </td>
-          <td class="stock-volume">${Utils.formatShares(stock.v)}</td>
-        </tr>
-      `;
+        <tr class="stock-row" data-code="${s.c}" style="cursor:pointer;">
+          <td><div class="stock-name">${s.n}</div><div class="stock-code">${s.c}</div></td>
+          <td class="stock-price" style="color:var(--stock-${dir === 'flat' ? 'flat' : dir})">${Utils.formatDecimal(price)}</td>
+          <td><div class="stock-change-cell ${dir}">${arrow} ${Math.abs(change).toFixed(2)} (${change >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div></td>
+          <td class="stock-volume">${Utils.formatShares(s.v)}</td>
+          <td><button class="btn btn-ghost btn-sm wl-quick-add" data-code="${s.c}" data-name="${s.n}" title="加入自選股">⭐</button></td>
+        </tr>`;
     }).join('');
 
-    // Add click events to stock rows
+    // Row click → stock detail
     tbody.querySelectorAll('.stock-row').forEach(row => {
-      row.addEventListener('click', () => {
-        const code = row.dataset.code;
-        document.getElementById('stockSearchInput').value = code;
-        this.searchAndRenderStock(code);
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.wl-quick-add')) return;
+        window.app.goToStockDetail(row.dataset.code);
+      });
+    });
+    tbody.querySelectorAll('.wl-quick-add').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.app.showWatchlistModal(btn.dataset.code, btn.dataset.name, btn.dataset.price);
       });
     });
   }
 
-  // ---------- News ----------
   renderNews(news) {
     const container = document.getElementById('newsList');
     if (!news || news.length === 0) {
       container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📰</div><div class="empty-state-text">暫無新聞</div></div>';
       return;
     }
-
-    container.innerHTML = news.map(item => {
-      const tags = this.getNewsTags(item.title);
-      return `
-        <a class="news-item" href="${item.link}" target="_blank" rel="noopener">
-          <div class="news-source">${item.source}</div>
-          <div class="news-title">${item.title}</div>
-          <div class="news-meta">
-            <span>${Utils.timeAgo(item.pubDate)}</span>
-            ${tags.map(t => `<span class="news-tag">${t}</span>`).join('')}
-          </div>
-        </a>
-      `;
-    }).join('');
-  }
-
-  getNewsTags(title) {
-    const tags = [];
-    const keywords = {
-      '半導體': ['半導體', '晶片', 'AI晶片', '台積電', 'TSMC', 'semiconductor'],
-      'AI': ['AI', '人工智慧', 'artificial intelligence', 'ChatGPT', '生成式'],
-      '央行': ['央行', 'Fed', '聯準會', '利率', 'interest rate', '升息', '降息'],
-      '中國': ['中國', 'China', '北京', '中美'],
-      '原油': ['原油', 'oil', '石油', 'OPEC'],
-      '電動車': ['電動車', 'EV', 'Tesla', '特斯拉'],
+    const tags = (title) => {
+      const map = { '半導體': ['半導體','晶片','TSMC','台積電'], 'AI': ['AI','人工智慧','ChatGPT'], '央行': ['央行','Fed','聯準會','利率'], '中國': ['中國','China','北京'], '原油': ['原油','oil','石油'], '電動車': ['電動車','EV','Tesla'] };
+      return Object.entries(map).filter(([, kws]) => kws.some(kw => title.toLowerCase().includes(kw.toLowerCase()))).map(([tag]) => tag).slice(0, 2);
     };
-    for (const [tag, kws] of Object.entries(keywords)) {
-      if (kws.some(kw => title.toLowerCase().includes(kw.toLowerCase()))) {
-        tags.push(tag);
-      }
-    }
-    return tags.slice(0, 2);
+    container.innerHTML = news.map(item => `
+      <a class="news-item" href="${item.link}" target="_blank" rel="noopener">
+        <div class="news-source">${item.source}</div>
+        <div class="news-title">${item.title}</div>
+        <div class="news-meta">
+          <span>${Utils.timeAgo(item.pubDate)}</span>
+          ${tags(item.title).map(t => `<span class="news-tag">${t}</span>`).join('')}
+        </div>
+      </a>`).join('');
   }
 
-  // ---------- Stock Search & Detail ----------
-  async searchAndRenderStock(code) {
-    const detailDiv = document.getElementById('stockDetail');
-    detailDiv.classList.remove('visible');
+  updateMarketStatus() {
+    const dot = document.getElementById('statusDot');
+    const text = document.getElementById('statusText');
+    if (Utils.isMarketOpen()) { dot.classList.remove('offline'); text.textContent = '開盤中'; }
+    else {
+      dot.classList.add('offline');
+      const day = new Date().getDay();
+      if (day === 0 || day === 6) text.textContent = '假日休市';
+      else text.textContent = new Date().getHours() < 9 ? '盤前準備' : '已收盤';
+    }
+  }
+}
 
-    if (!code || code.trim() === '') return;
+// ============================================
+// Watchlist View (Tab 2: 自選股)
+// ============================================
+class WatchlistView {
+  constructor() {
+    this.currentGroupId = null;
+  }
 
-    code = code.trim();
-    Toast.show(`正在查詢 ${code}...`, 'info', 2000);
+  init() {
+    const groups = WatchlistManager.getGroups();
+    this.currentGroupId = groups[0]?.id || null;
+    this.renderGroupTabs();
+    this.renderTable();
+    this.bindEvents();
+  }
 
+  bindEvents() {
+    document.getElementById('addGroupBtn').addEventListener('click', () => {
+      document.getElementById('addGroupForm').classList.remove('hidden');
+      document.getElementById('newGroupNameInput').focus();
+    });
+    document.getElementById('cancelAddGroupBtn').addEventListener('click', () => {
+      document.getElementById('addGroupForm').classList.add('hidden');
+    });
+    document.getElementById('confirmAddGroupBtn').addEventListener('click', () => this.addGroup());
+    document.getElementById('newGroupNameInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.addGroup(); });
+
+    document.getElementById('wlAddStockBtn').addEventListener('click', () => {
+      document.getElementById('wlAddStockForm').classList.remove('hidden');
+      document.getElementById('wlStockSearchInput').focus();
+    });
+    document.getElementById('wlCancelAddStockBtn').addEventListener('click', () => {
+      document.getElementById('wlAddStockForm').classList.add('hidden');
+    });
+    document.getElementById('wlStockSearchBtn').addEventListener('click', () => this.addStock());
+    document.getElementById('wlStockSearchInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.addStock(); });
+
+    document.getElementById('wlRefreshBtn').addEventListener('click', () => this.renderTable());
+    document.getElementById('wlDeleteGroupBtn').addEventListener('click', () => this.deleteCurrentGroup());
+  }
+
+  addGroup() {
+    const input = document.getElementById('newGroupNameInput');
+    const name = input.value.trim();
+    if (!name) { Toast.show('請輸入群組名稱', 'warning'); return; }
+    const id = WatchlistManager.addGroup(name);
+    this.currentGroupId = id;
+    input.value = '';
+    document.getElementById('addGroupForm').classList.add('hidden');
+    this.renderGroupTabs();
+    this.renderTable();
+    this.updateBadge();
+    Toast.show(`群組「${name}」已建立`, 'success');
+  }
+
+  deleteCurrentGroup() {
+    const groups = WatchlistManager.getGroups();
+    const group = groups.find(g => g.id === this.currentGroupId);
+    if (!group) return;
+    if (!confirm(`確定刪除群組「${group.name}」嗎？此群組內的股票紀錄也會一併刪除。`)) return;
+    WatchlistManager.deleteGroup(this.currentGroupId);
+    const remaining = WatchlistManager.getGroups();
+    this.currentGroupId = remaining[0]?.id || null;
+    this.renderGroupTabs();
+    this.renderTable();
+    this.updateBadge();
+    Toast.show(`群組已刪除`, 'info');
+  }
+
+  renderGroupTabs() {
+    const groups = WatchlistManager.getGroups();
+    const scroll = document.getElementById('wlGroupScroll');
+    scroll.innerHTML = groups.map(g => `
+      <button class="wl-group-tab ${g.id === this.currentGroupId ? 'active' : ''}" data-gid="${g.id}">
+        ${g.name} <span class="wl-tab-count">${g.stocks.length}</span>
+      </button>`).join('');
+    scroll.querySelectorAll('.wl-group-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.currentGroupId = btn.dataset.gid;
+        this.renderGroupTabs();
+        this.renderTable();
+      });
+    });
+
+    // Show/hide delete button (don't allow deleting default)
+    const isDefault = this.currentGroupId === 'default';
+    document.getElementById('wlDeleteGroupBtn').classList.toggle('hidden', isDefault);
+  }
+
+  async renderTable() {
+    const groups = WatchlistManager.getGroups();
+    const group = groups.find(g => g.id === this.currentGroupId);
+    if (!group) {
+      document.getElementById('wlTableBody').innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">⭐</div><div class="empty-state-text">請先建立或選擇群組</div></div></td></tr>';
+      return;
+    }
+    document.getElementById('wlGroupName').textContent = group.name;
+    if (group.stocks.length === 0) {
+      document.getElementById('wlTableBody').innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">⭐</div><div class="empty-state-text">此群組尚無自選股<br>點擊「＋ 新增個股」搜尋加入</div></div></td></tr>';
+      return;
+    }
+    document.getElementById('wlTableBody').innerHTML = '<tr><td colspan="6" style="text-align:center;padding:1.5rem;color:var(--text-tertiary);font-size:0.85rem;">載入中...</td></tr>';
     try {
-      const data = await StockAPI.searchStock(code);
-      if (!data || data.length === 0) {
-        Toast.show(`找不到股票代號 ${code}`, 'error');
-        return;
-      }
+      const stocks = await StockAPI.getStocksData(group.stocks);
+      // Preserve order of group.stocks
+      const stockMap = new Map(stocks.map(s => [s.c, s]));
+      const ordered = group.stocks.map(code => stockMap.get(code) || { c: code, n: code, z: '--', y: '--', v: '--' });
+      this.renderStockRows(ordered, group.id);
+    } catch (err) {
+      document.getElementById('wlTableBody').innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">⚠️</div><div class="empty-state-text">載入失敗，請稍後重試</div></div></td></tr>';
+    }
+  }
 
-      const stock = data[0];
-      this.renderStockDetail(stock);
-      detailDiv.classList.add('visible');
+  renderStockRows(stocks, groupId) {
+    const tbody = document.getElementById('wlTableBody');
+    tbody.innerHTML = stocks.map(s => {
+      const price = parseFloat(s.z);
+      const prev = parseFloat(s.y);
+      const change = price - prev;
+      const pct = (change / prev * 100);
+      const dir = isNaN(change) ? 'flat' : Utils.getDirection(change);
+      const arrow = isNaN(change) ? '－' : Utils.getArrow(change);
+      return `
+        <tr class="stock-row" data-code="${s.c}" style="cursor:pointer;">
+          <td><div class="stock-name">${s.n}</div><div class="stock-code">${s.c}</div></td>
+          <td class="stock-price" style="color:var(--stock-${dir === 'flat' ? 'flat' : dir})">${isNaN(price) ? '--' : Utils.formatDecimal(price)}</td>
+          <td><span style="color:var(--stock-${dir === 'flat' ? 'flat' : dir});font-family:var(--font-mono);font-weight:600;">${isNaN(change) ? '--' : (arrow + ' ' + Math.abs(change).toFixed(2))}</span></td>
+          <td><span style="color:var(--stock-${dir === 'flat' ? 'flat' : dir});font-family:var(--font-mono);font-weight:600;">${isNaN(pct) ? '--' : (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%'}</span></td>
+          <td class="stock-volume">${Utils.formatShares(s.v)}</td>
+          <td><button class="wl-remove-btn" data-code="${s.c}" data-gid="${groupId}" title="移除">🗑</button></td>
+        </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('.stock-row').forEach(row => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.wl-remove-btn')) return;
+        window.app.goToStockDetail(row.dataset.code);
+      });
+    });
+    tbody.querySelectorAll('.wl-remove-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        WatchlistManager.removeStock(btn.dataset.gid, btn.dataset.code);
+        this.renderGroupTabs();
+        this.renderTable();
+        this.updateBadge();
+        Toast.show(`已從「${document.getElementById('wlGroupName').textContent}」移除`, 'info');
+      });
+    });
+  }
+
+  async addStock() {
+    const input = document.getElementById('wlStockSearchInput');
+    const code = input.value.trim();
+    if (!code) { Toast.show('請輸入股票代號', 'warning'); return; }
+    Toast.show(`查詢中...`, 'info', 2000);
+    try {
+      const stocks = await StockAPI.searchStock(code);
+      if (!stocks || stocks.length === 0) { Toast.show(`找不到代號 ${code}`, 'error'); return; }
+      const s = stocks[0];
+      const added = WatchlistManager.addStock(this.currentGroupId, s.c);
+      input.value = '';
+      document.getElementById('wlAddStockForm').classList.add('hidden');
+      this.renderGroupTabs();
+      await this.renderTable();
+      this.updateBadge();
+      Toast.show(added ? `已加入 ${s.n}（${s.c}）` : `${s.n} 已在群組中`, added ? 'success' : 'info');
     } catch (err) {
       Toast.show(`查詢失敗：${err.message}`, 'error');
     }
   }
 
-  renderStockDetail(stock) {
-    const name = document.getElementById('detailName');
-    const code = document.getElementById('detailCode');
-    const price = document.getElementById('detailPrice');
-    const grid = document.getElementById('detailGrid');
+  updateBadge() {
+    const total = WatchlistManager.totalCount();
+    const badge = document.getElementById('watchlistBadge');
+    badge.textContent = total;
+    badge.classList.toggle('hidden', total === 0);
+  }
+}
 
-    const currentPrice = parseFloat(stock.z);
-    const prevClose = parseFloat(stock.y);
-    const change = currentPrice - prevClose;
-    const changePercent = (change / prevClose * 100);
-    const dir = Utils.getDirection(change);
-    const arrow = Utils.getArrow(change);
-
-    name.textContent = stock.n;
-    code.textContent = stock.c;
-    price.textContent = `${Utils.formatDecimal(currentPrice)} ${arrow}${Math.abs(change).toFixed(2)} (${changePercent >= 0 ? '+' : ''}${changePercent.toFixed(2)}%)`;
-    price.style.color = `var(--stock-${dir === 'flat' ? 'flat' : dir})`;
-
-    const details = [
-      { label: '開盤價', value: Utils.formatDecimal(stock.o) },
-      { label: '最高價', value: Utils.formatDecimal(stock.h) },
-      { label: '最低價', value: Utils.formatDecimal(stock.l) },
-      { label: '昨收價', value: Utils.formatDecimal(stock.y) },
-      { label: '成交量', value: Utils.formatShares(stock.v) },
-      { label: '漲跌幅', value: `${changePercent >= 0 ? '+' : ''}${changePercent.toFixed(2)}%` },
-    ];
-
-    grid.innerHTML = details.map(d => `
-      <div class="detail-item">
-        <div class="detail-item-label">${d.label}</div>
-        <div class="detail-item-value">${d.value}</div>
-      </div>
-    `).join('');
+// ============================================
+// Stock Search View (Tab 3: 個股查詢)
+// ============================================
+class StockSearchView {
+  constructor() {
+    this.currentStock = null;
   }
 
-  // ---------- Market Status ----------
-  updateMarketStatus() {
-    const statusDot = document.getElementById('statusDot');
-    const statusText = document.getElementById('statusText');
+  init() {
+    document.getElementById('searchBtn').addEventListener('click', () => this.doSearch());
+    document.getElementById('stockSearchInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.doSearch(); });
 
-    if (Utils.isMarketOpen()) {
-      statusDot.classList.remove('offline');
-      statusText.textContent = '開盤中';
-    } else {
-      statusDot.classList.add('offline');
-      const now = new Date();
-      const day = now.getDay();
-      if (day === 0 || day === 6) {
-        statusText.textContent = '假日休市';
-      } else {
-        const hour = now.getHours();
-        if (hour < 9) statusText.textContent = '盤前準備';
-        else statusText.textContent = '已收盤';
-      }
+    // Quick chips
+    document.querySelectorAll('.chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.getElementById('stockSearchInput').value = chip.dataset.code;
+        this.doSearch();
+      });
+    });
+
+    document.getElementById('sdAddToWatchlistBtn').addEventListener('click', () => {
+      if (!this.currentStock) return;
+      window.app.showWatchlistModal(this.currentStock.c, this.currentStock.n, this.currentStock.z);
+    });
+
+    document.getElementById('sdAskAiBtn').addEventListener('click', () => {
+      if (!this.currentStock) return;
+      window.app.askAiAboutStock(this.currentStock);
+    });
+  }
+
+  async doSearch(code) {
+    const searchInput = document.getElementById('stockSearchInput');
+    const rawCode = code || searchInput.value.trim();
+    if (!rawCode) { Toast.show('請輸入股票代號', 'warning'); return; }
+    searchInput.value = rawCode;
+    Toast.show(`查詢 ${rawCode} 中...`, 'info', 2000);
+    try {
+      const stocks = await StockAPI.searchStock(rawCode);
+      if (!stocks || stocks.length === 0) { Toast.show(`找不到代號 ${rawCode}`, 'error'); return; }
+      this.renderDetail(stocks[0]);
+    } catch (err) {
+      Toast.show(`查詢失敗：${err.message}`, 'error');
     }
+  }
+
+  renderDetail(stock) {
+    this.currentStock = stock;
+    const price = parseFloat(stock.z);
+    const prev = parseFloat(stock.y);
+    const change = price - prev;
+    const pct = (change / prev * 100);
+    const dir = isNaN(change) ? 'flat' : Utils.getDirection(change);
+    const arrow = Utils.getArrow(change);
+
+    document.getElementById('sdName').textContent = stock.n;
+    document.getElementById('sdCode').textContent = `${stock.c}　${stock.ex === 'otc' ? '上櫃' : '上市'}`;
+
+    const priceEl = document.getElementById('sdPrice');
+    priceEl.textContent = isNaN(price) ? '--' : Utils.formatDecimal(price);
+    priceEl.style.color = `var(--stock-${dir === 'flat' ? 'flat' : dir})`;
+
+    const changeEl = document.getElementById('sdChange');
+    changeEl.textContent = isNaN(change) ? '--' : `${arrow} ${Math.abs(change).toFixed(2)}（${change >= 0 ? '+' : ''}${pct.toFixed(2)}%）`;
+    changeEl.style.color = `var(--stock-${dir === 'flat' ? 'flat' : dir})`;
+
+    document.getElementById('sdOpen').textContent = Utils.formatDecimal(stock.o);
+    document.getElementById('sdHigh').textContent = Utils.formatDecimal(stock.h);
+    document.getElementById('sdLow').textContent = Utils.formatDecimal(stock.l);
+    document.getElementById('sdPrev').textContent = Utils.formatDecimal(stock.y);
+    document.getElementById('sdVol').textContent = Utils.formatShares(stock.v);
+    const pctEl = document.getElementById('sdChgPct');
+    pctEl.textContent = isNaN(pct) ? '--' : `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+    pctEl.style.color = `var(--stock-${dir === 'flat' ? 'flat' : dir})`;
+
+    document.getElementById('stockDetailPage').classList.remove('hidden');
+    document.getElementById('sdAiReport').classList.add('hidden');
+    document.getElementById('sdAiReport').classList.remove('visible');
+  }
+
+  async showAiAnalysis(stock, stockData, newsData) {
+    const reportDiv = document.getElementById('sdAiReport');
+    const content = document.getElementById('sdReportContent');
+    reportDiv.classList.remove('hidden');
+    reportDiv.classList.add('visible');
+    content.innerHTML = `<div class="ai-loading"><div class="ai-loading-dots"><span></span><span></span><span></span></div><div class="ai-loading-text">Gemini AI 正在分析 ${stock.n}...</div></div>`;
+    try {
+      const result = await GeminiAI.analyzeStock(stock, stockData, newsData);
+      content.innerHTML = GeminiAI.formatResponse(result);
+      document.getElementById('sdReportTime').textContent = `生成時間：${Utils.timestamp()}`;
+    } catch (err) {
+      content.innerHTML = `<div class="empty-state"><div class="empty-state-icon">❌</div><div class="empty-state-text">分析失敗：${err.message}</div></div>`;
+    }
+  }
+}
+
+// ============================================
+// AI Chat Controller (Tab 4: AI 對話)
+// ============================================
+class AIChatController {
+  constructor() {
+    this.messages = []; // { role: 'user'|'assistant', content: string }
+    this.isLoading = false;
+  }
+
+  init() {
+    document.getElementById('chatSendBtn').addEventListener('click', () => this.send());
+    const textarea = document.getElementById('chatInput');
+    textarea.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.send(); }
+    });
+    textarea.addEventListener('input', () => {
+      textarea.style.height = 'auto';
+      textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
+    });
+
+    document.querySelectorAll('.qp-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById('chatInput').value = btn.dataset.prompt;
+        this.send();
+      });
+    });
+  }
+
+  async send(overrideText) {
+    if (this.isLoading) return;
+    if (!ApiKeyManager.has()) {
+      Toast.show('請先設定 Gemini API Key', 'warning');
+      window.app.showSetup();
+      return;
+    }
+
+    const textarea = document.getElementById('chatInput');
+    const text = (overrideText || textarea.value).trim();
+    if (!text) return;
+
+    textarea.value = '';
+    textarea.style.height = 'auto';
+    this.messages.push({ role: 'user', content: text });
+    this.renderMessages();
+    this.showThinking();
+    this.isLoading = true;
+    this.setInputEnabled(false);
+
+    try {
+      const reply = await GeminiAI.chat(
+        this.messages,
+        window.app.dashboard.stockData,
+        window.app.dashboard.newsData
+      );
+      this.removeThinking();
+      this.messages.push({ role: 'assistant', content: reply });
+      this.renderMessages();
+    } catch (err) {
+      this.removeThinking();
+      this.messages.push({ role: 'assistant', content: `❌ 發生錯誤：${err.message}` });
+      this.renderMessages();
+    } finally {
+      this.isLoading = false;
+      this.setInputEnabled(true);
+    }
+  }
+
+  renderMessages() {
+    const container = document.getElementById('chatMessages');
+    // Keep welcome message, remove old msg bubbles
+    const welcome = container.querySelector('.chat-welcome');
+    container.innerHTML = '';
+    if (welcome) container.appendChild(welcome);
+
+    this.messages.forEach(msg => {
+      const div = document.createElement('div');
+      div.className = `chat-msg ${msg.role === 'user' ? 'user' : 'ai'}`;
+      div.innerHTML = `
+        <div class="chat-msg-avatar">${msg.role === 'user' ? '👤' : '🤖'}</div>
+        <div class="chat-msg-bubble">${msg.role === 'assistant' ? GeminiAI.formatResponse(msg.content) : this.escapeHtml(msg.content)}</div>`;
+      container.appendChild(div);
+    });
+    container.scrollTop = container.scrollHeight;
+  }
+
+  showThinking() {
+    const container = document.getElementById('chatMessages');
+    const div = document.createElement('div');
+    div.className = 'chat-msg ai';
+    div.id = 'thinkingMsg';
+    div.innerHTML = `
+      <div class="chat-msg-avatar">🤖</div>
+      <div class="chat-thinking">
+        <div class="chat-thinking-dots"><span></span><span></span><span></span></div>
+        <span class="chat-thinking-text">AI 分析中...</span>
+      </div>`;
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  removeThinking() {
+    document.getElementById('thinkingMsg')?.remove();
+  }
+
+  setInputEnabled(enabled) {
+    document.getElementById('chatInput').disabled = !enabled;
+    document.getElementById('chatSendBtn').disabled = !enabled;
+  }
+
+  escapeHtml(text) {
+    return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  sendPrompt(text) {
+    document.getElementById('chatInput').value = text;
+    this.send();
+  }
+}
+
+// ============================================
+// Watchlist Modal (for "Add to watchlist")
+// ============================================
+class WatchlistModal {
+  constructor() {
+    this.targetCode = null;
+    this.targetName = null;
+  }
+
+  init() {
+    document.getElementById('closeWatchlistModal').addEventListener('click', () => this.close());
+    document.getElementById('watchlistModal').addEventListener('click', (e) => {
+      if (e.target === document.getElementById('watchlistModal')) this.close();
+    });
+    document.getElementById('createGroupAndAddBtn').addEventListener('click', () => this.createGroupAndAdd());
+    document.getElementById('newGroupInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.createGroupAndAdd(); });
+  }
+
+  open(code, name, price) {
+    this.targetCode = code;
+    this.targetName = name;
+    document.getElementById('modalStockInfo').innerHTML = `<strong>${name}</strong>（${code}）${price ? ' — 現價：' + price + ' 元' : ''}`;
+    this.renderGroupList();
+    document.getElementById('watchlistModal').classList.remove('hidden');
+    document.getElementById('newGroupInput').value = '';
+  }
+
+  close() {
+    document.getElementById('watchlistModal').classList.add('hidden');
+  }
+
+  renderGroupList() {
+    const groups = WatchlistManager.getGroups();
+    const list = document.getElementById('modalGroupList');
+    list.innerHTML = groups.map(g => {
+      const inGroup = WatchlistManager.isInGroup(g.id, this.targetCode);
+      return `
+        <div class="modal-group-item ${inGroup ? 'already-in' : ''}" data-gid="${g.id}">
+          <span>${g.name} <small class="wl-tab-count">(${g.stocks.length})</small></span>
+          ${inGroup ? '<span class="already-tag">✅ 已在此群組</span>' : '<span style="color:var(--accent-primary);font-size:0.82rem;">＋ 加入</span>'}
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('.modal-group-item:not(.already-in)').forEach(item => {
+      item.addEventListener('click', () => {
+        const gid = item.dataset.gid;
+        const group = groups.find(g => g.id === gid);
+        WatchlistManager.addStock(gid, this.targetCode);
+        window.app.watchlistView.renderGroupTabs();
+        window.app.watchlistView.updateBadge();
+        Toast.show(`已加入「${group?.name}」！`, 'success');
+        this.close();
+      });
+    });
+  }
+
+  createGroupAndAdd() {
+    const input = document.getElementById('newGroupInput');
+    const name = input.value.trim();
+    if (!name) { Toast.show('請輸入群組名稱', 'warning'); return; }
+    const id = WatchlistManager.addGroup(name);
+    WatchlistManager.addStock(id, this.targetCode);
+    window.app.watchlistView.renderGroupTabs();
+    window.app.watchlistView.updateBadge();
+    Toast.show(`已建立群組「${name}」並加入 ${this.targetName}`, 'success');
+    this.close();
   }
 }
 
@@ -692,62 +1134,51 @@ class Dashboard {
 // ============================================
 class App {
   constructor() {
+    this.tabController = new TabController();
     this.dashboard = new Dashboard();
+    this.watchlistView = new WatchlistView();
+    this.stockSearchView = new StockSearchView();
+    this.chatController = new AIChatController();
+    this.watchlistModal = new WatchlistModal();
     this.isAnalyzing = false;
+    this.refreshInterval = null;
     this.init();
   }
 
   async init() {
-    this.bindEvents();
+    this.tabController.init();
+    this.watchlistView.init();
+    this.stockSearchView.init();
+    this.chatController.init();
+    this.watchlistModal.init();
+    this.bindCommonEvents();
+
     this.dashboard.updateMarketStatus();
+    this.watchlistView.updateBadge();
 
-    // Check API key
-    if (!ApiKeyManager.has()) {
-      document.getElementById('setupOverlay').classList.remove('hidden');
-    } else {
-      document.getElementById('setupOverlay').classList.add('hidden');
-    }
+    // API key check
+    if (!ApiKeyManager.has()) document.getElementById('setupOverlay').classList.remove('hidden');
+    else document.getElementById('setupOverlay').classList.add('hidden');
 
-    // Load data
+    // Load initial data
     await this.refreshAll();
-
-    // Auto refresh
     this.startAutoRefresh();
   }
 
-  bindEvents() {
-    // API Key Setup
+  bindCommonEvents() {
     document.getElementById('saveApiKeyBtn').addEventListener('click', () => this.saveApiKey());
     document.getElementById('skipSetupBtn').addEventListener('click', () => this.skipSetup());
     document.getElementById('settingsBtn').addEventListener('click', () => this.showSetup());
+    document.getElementById('apiKeyInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.saveApiKey(); });
 
-    // Enter key on API input
-    document.getElementById('apiKeyInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this.saveApiKey();
-    });
-
-    // Stock Search
-    document.getElementById('searchBtn').addEventListener('click', () => this.onSearch());
-    document.getElementById('stockSearchInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this.onSearch();
-    });
-
-    // Refresh buttons
     document.getElementById('refreshStocksBtn').addEventListener('click', () => this.refreshStocks());
     document.getElementById('refreshNewsBtn').addEventListener('click', () => this.refreshNews());
-
-    // AI Analysis
-    document.getElementById('analyzeBtn').addEventListener('click', () => this.runAnalysis());
+    document.getElementById('analyzeBtn').addEventListener('click', () => this.runMarketAnalysis());
   }
 
-  // ---------- API Key ----------
   saveApiKey() {
-    const input = document.getElementById('apiKeyInput');
-    const key = input.value.trim();
-    if (!key) {
-      Toast.show('請輸入 API Key', 'warning');
-      return;
-    }
+    const key = document.getElementById('apiKeyInput').value.trim();
+    if (!key) { Toast.show('請輸入 API Key', 'warning'); return; }
     ApiKeyManager.set(key);
     document.getElementById('setupOverlay').classList.add('hidden');
     Toast.show('API Key 已儲存！AI 分析功能已啟用 🚀', 'success');
@@ -759,42 +1190,29 @@ class App {
   }
 
   showSetup() {
-    const overlay = document.getElementById('setupOverlay');
-    overlay.classList.remove('hidden');
-    const input = document.getElementById('apiKeyInput');
-    input.value = ApiKeyManager.get();
-    input.focus();
+    document.getElementById('setupOverlay').classList.remove('hidden');
+    document.getElementById('apiKeyInput').value = ApiKeyManager.get();
   }
 
-  // ---------- Data Loading ----------
   async refreshAll() {
-    await Promise.all([
-      this.refreshStocks(),
-      this.refreshNews(),
-    ]);
+    await Promise.all([this.refreshStocks(), this.refreshNews()]);
     this.dashboard.renderTime();
     this.dashboard.updateMarketStatus();
+    document.getElementById('chatContextText').textContent = `AI 已載入台股即時數據 (${Utils.timestamp()}) 與國際新聞作為分析背景`;
   }
 
   async refreshStocks() {
     try {
-      // Fetch index and hot stocks in parallel
-      const [indexData, hotStocks] = await Promise.all([
-        StockAPI.getIndex(),
-        StockAPI.getHotStocks(),
-      ]);
-
-      this.dashboard.stockData.index = indexData;
+      const [idx, hotStocks] = await Promise.all([StockAPI.getIndex(), StockAPI.getHotStocks()]);
+      this.dashboard.stockData.index = idx;
       this.dashboard.stockData.hotStocks = hotStocks;
-
-      this.dashboard.renderIndex(indexData);
-      this.dashboard.renderVolume(indexData);
+      this.dashboard.renderIndex(idx);
+      this.dashboard.renderVolume(idx);
       this.dashboard.renderUpDown(hotStocks);
       this.dashboard.renderHotStocks(hotStocks);
       this.dashboard.renderTime();
     } catch (err) {
-      console.error('Failed to refresh stocks:', err);
-      Toast.show('股市數據更新失敗，使用備援數據', 'warning');
+      console.error('refreshStocks failed:', err);
     }
   }
 
@@ -803,61 +1221,24 @@ class App {
       const news = await NewsService.fetchNews();
       this.dashboard.newsData = news;
       this.dashboard.renderNews(news);
-    } catch (err) {
-      console.error('Failed to refresh news:', err);
-      Toast.show('新聞載入失敗', 'warning');
-    }
+    } catch {}
   }
 
-  // ---------- Stock Search ----------
-  onSearch() {
-    const input = document.getElementById('stockSearchInput');
-    const code = input.value.trim();
-    if (!code) {
-      Toast.show('請輸入股票代號', 'warning');
-      return;
-    }
-    this.dashboard.searchAndRenderStock(code);
-  }
-
-  // ---------- AI Analysis ----------
-  async runAnalysis() {
+  async runMarketAnalysis() {
     if (this.isAnalyzing) return;
-
-    if (!ApiKeyManager.has()) {
-      Toast.show('請先設定 Gemini API Key', 'warning');
-      this.showSetup();
-      return;
-    }
-
+    if (!ApiKeyManager.has()) { Toast.show('請先設定 Gemini API Key', 'warning'); this.showSetup(); return; }
     this.isAnalyzing = true;
     const btn = document.getElementById('analyzeBtn');
     const report = document.getElementById('aiReport');
     const content = document.getElementById('reportContent');
-    const reportTime = document.getElementById('reportTime');
-
-    // Show loading
     btn.disabled = true;
     btn.innerHTML = '⏳ AI 分析中...';
     report.classList.add('visible');
-    content.innerHTML = `
-      <div class="ai-loading">
-        <div class="ai-loading-dots">
-          <span></span><span></span><span></span>
-        </div>
-        <div class="ai-loading-text">Gemini AI 正在分析台股數據與國際時事...</div>
-      </div>
-    `;
-
+    content.innerHTML = `<div class="ai-loading"><div class="ai-loading-dots"><span></span><span></span><span></span></div><div class="ai-loading-text">Gemini AI 正在全面分析台股數據與國際時事...</div></div>`;
     try {
-      const result = await GeminiAI.analyze(
-        this.dashboard.stockData,
-        this.dashboard.newsData,
-      );
-
-      // Render the AI report
-      content.innerHTML = this.formatAIReport(result);
-      reportTime.textContent = `生成時間：${Utils.timestamp()}`;
+      const result = await GeminiAI.analyzeMarket(this.dashboard.stockData, this.dashboard.newsData);
+      content.innerHTML = GeminiAI.formatResponse(result);
+      document.getElementById('reportTime').textContent = `生成時間：${Utils.timestamp()}`;
       Toast.show('AI 分析報告已生成！', 'success');
     } catch (err) {
       content.innerHTML = `<div class="empty-state"><div class="empty-state-icon">❌</div><div class="empty-state-text">分析失敗：${err.message}</div></div>`;
@@ -869,31 +1250,27 @@ class App {
     }
   }
 
-  formatAIReport(text) {
-    // Convert markdown-like formatting to HTML
-    let html = text
-      // Bold
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      // Headers
-      .replace(/^### (.+)$/gm, '<h5>$1</h5>')
-      .replace(/^## (.+)$/gm, '<h5>$1</h5>')
-      .replace(/^# (.+)$/gm, '<h5>$1</h5>')
-      // Bullet points
-      .replace(/^[-*] (.+)$/gm, '• $1')
-      // Numbered lists
-      .replace(/^\d+\. /gm, (match) => match)
-      // Line breaks
-      .replace(/\n/g, '<br>');
-
-    return html;
+  // Navigate to stock detail tab with a specific code
+  goToStockDetail(code) {
+    this.tabController.goTo('search');
+    this.stockSearchView.doSearch(code);
   }
 
-  // ---------- Auto Refresh ----------
+  // Open watchlist modal for adding a stock
+  showWatchlistModal(code, name, price) {
+    this.watchlistModal.open(code, name, price);
+  }
+
+  // Go to AI chat tab and ask about a specific stock
+  askAiAboutStock(stock) {
+    this.tabController.goTo('chat');
+    const prompt = `請幫我深度分析 ${stock.n}（代號：${stock.c}）。目前股價：${stock.z} 元，昨收：${stock.y} 元。請客觀分析其技術面走勢、基本面優劣、市場環境影響，以及目前的多空情境與操作思路。`;
+    setTimeout(() => this.chatController.sendPrompt(prompt), 100);
+  }
+
   startAutoRefresh() {
     if (this.refreshInterval) clearInterval(this.refreshInterval);
-    this.refreshInterval = setInterval(() => {
-      this.refreshAll();
-    }, CONFIG.REFRESH_INTERVAL);
+    this.refreshInterval = setInterval(() => this.refreshAll(), CONFIG.REFRESH_INTERVAL);
   }
 }
 

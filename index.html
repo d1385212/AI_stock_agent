@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="AI 台股分析 Agent — 整合即時台股數據與國際時事，透過 Gemini AI 智慧分析台股走勢預測">
-  <title>AI 台股分析 Agent — 智慧走勢預測</title>
-  <link rel="stylesheet" href="style.css">
+  <meta name="description" content="AI 台股分析 Agent — 自選股管理、即時行情、AI 智慧對話，掌握每一個影響台股的關鍵因素">
+  <title>AI 台股分析 Agent</title>
+  <link rel="stylesheet" href="style.css?v=3">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
 </head>
 <body>
@@ -19,7 +19,7 @@
       <div class="setup-header">
         <div class="setup-icon">🔑</div>
         <h2>歡迎使用 AI 台股分析</h2>
-        <p>請輸入你的 Google Gemini API Key 以啟用 AI 智慧分析功能。<br>API Key 僅儲存在你的瀏覽器中，不會上傳至任何伺服器。</p>
+        <p>請輸入你的 Google Gemini API Key 以啟用 AI 智慧分析與對話功能。<br>API Key 僅儲存在你的瀏覽器中，不會上傳至任何伺服器。</p>
       </div>
       <div class="setup-body">
         <div class="input-group">
@@ -30,6 +30,26 @@
         <div class="setup-actions">
           <button class="btn btn-secondary" id="skipSetupBtn">稍後設定</button>
           <button class="btn btn-primary" id="saveApiKeyBtn">儲存並啟動</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add to Watchlist Modal -->
+  <div class="modal-overlay hidden" id="watchlistModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📌 加入自選股</h3>
+        <button class="btn btn-ghost btn-icon" id="closeWatchlistModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-stock-info" id="modalStockInfo"></div>
+        <div class="modal-group-label">選擇要加入的群組：</div>
+        <div class="modal-group-list" id="modalGroupList"></div>
+        <div class="modal-divider">或</div>
+        <div class="modal-new-group">
+          <input type="text" class="input-field" id="newGroupInput" placeholder="輸入新群組名稱（例如：半導體）">
+          <button class="btn btn-secondary" id="createGroupAndAddBtn">建立並加入</button>
         </div>
       </div>
     </div>
@@ -55,41 +75,206 @@
     </div>
   </header>
 
+  <!-- Tab Navigation -->
+  <nav class="tab-nav" id="tabNav">
+    <div class="tab-nav-inner">
+      <button class="tab-btn active" data-tab="overview" id="tab-btn-overview">
+        <span class="tab-icon">📊</span>
+        <span class="tab-label">市場總覽</span>
+      </button>
+      <button class="tab-btn" data-tab="watchlist" id="tab-btn-watchlist">
+        <span class="tab-icon">⭐</span>
+        <span class="tab-label">自選股</span>
+        <span class="tab-badge hidden" id="watchlistBadge">0</span>
+      </button>
+      <button class="tab-btn" data-tab="search" id="tab-btn-search">
+        <span class="tab-icon">🔍</span>
+        <span class="tab-label">個股查詢</span>
+      </button>
+      <button class="tab-btn" data-tab="chat" id="tab-btn-chat">
+        <span class="tab-icon">🤖</span>
+        <span class="tab-label">AI 對話</span>
+      </button>
+    </div>
+  </nav>
+
   <!-- Main Content -->
   <main class="main-container">
 
-    <!-- Market Overview -->
-    <section class="market-overview" id="marketOverview">
-      <div class="stat-card neutral" id="indexCard">
-        <div class="stat-label">加權指數 TAIEX</div>
-        <div class="stat-value" id="indexValue">--</div>
-        <div class="stat-change" id="indexChange">-- (--)</div>
-      </div>
-      <div class="stat-card neutral" id="volumeCard">
-        <div class="stat-label">成交量（億元）</div>
-        <div class="stat-value" id="volumeValue">--</div>
-        <div class="stat-change" id="volumeDesc">等待數據</div>
-      </div>
-      <div class="stat-card neutral" id="upDownCard">
-        <div class="stat-label">漲跌家數</div>
-        <div class="stat-value" id="upDownValue">-- / --</div>
-        <div class="stat-change" id="upDownDesc">上漲 / 下跌</div>
-      </div>
-      <div class="stat-card neutral" id="timeCard">
-        <div class="stat-label">資料更新時間</div>
-        <div class="stat-value" id="timeValue" style="font-size:1.1rem;">--</div>
-        <div class="stat-change" id="refreshInfo">
-          <span class="refresh-timer" id="refreshTimer"></span>
-        </div>
-      </div>
-    </section>
+    <!-- ========== TAB 1: 市場總覽 ========== -->
+    <div class="tab-pane active" id="pane-overview">
 
-    <!-- Stock Search -->
-    <section class="search-section">
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><span class="icon">🔍</span> 個股查詢</div>
+      <!-- Market Stats -->
+      <section class="market-overview" id="marketOverview">
+        <div class="stat-card neutral" id="indexCard">
+          <div class="stat-label">加權指數 TAIEX</div>
+          <div class="stat-value" id="indexValue">--</div>
+          <div class="stat-change" id="indexChange">-- (--)</div>
         </div>
+        <div class="stat-card neutral" id="volumeCard">
+          <div class="stat-label">成交量（億元）</div>
+          <div class="stat-value" id="volumeValue">--</div>
+          <div class="stat-change" id="volumeDesc">等待數據</div>
+        </div>
+        <div class="stat-card neutral" id="upDownCard">
+          <div class="stat-label">漲跌家數</div>
+          <div class="stat-value" id="upDownValue">0 / 0</div>
+          <div class="stat-change" id="upDownDesc">上漲 0 / 下跌 0 / 平盤 0</div>
+        </div>
+        <div class="stat-card neutral" id="timeCard">
+          <div class="stat-label">資料更新時間</div>
+          <div class="stat-value" id="timeValue" style="font-size:1.1rem;">--</div>
+          <div class="stat-change" id="refreshInfo">
+            <span class="refresh-timer" id="refreshTimer"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Content Grid -->
+      <section class="content-grid">
+        <!-- Hot Stocks -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><span class="icon">🔥</span> 熱門個股</div>
+            <button class="btn btn-ghost" id="refreshStocksBtn">🔄 刷新</button>
+          </div>
+          <div class="card-body" style="padding:0;">
+            <div class="stock-table-wrapper">
+              <table class="stock-table" id="hotStocksTable">
+                <thead>
+                  <tr>
+                    <th>股票</th>
+                    <th>現價</th>
+                    <th>漲跌</th>
+                    <th>成交量</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="hotStocksBody">
+                  <tr><td colspan="5"><div class="empty-state"><div class="empty-state-icon">📈</div><div class="empty-state-text">載入中...</div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- International News -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><span class="icon">🌍</span> 國際財經時事</div>
+            <button class="btn btn-ghost" id="refreshNewsBtn">🔄 刷新</button>
+          </div>
+          <div class="card-body" style="padding:0 1.5rem;">
+            <div class="news-list" id="newsList">
+              <div class="empty-state"><div class="empty-state-icon">📰</div><div>載入新聞中...</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI Quick Analysis -->
+      <section class="ai-section">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><span class="icon">🤖</span> 快速 AI 大盤分析</div>
+          </div>
+          <div class="card-body">
+            <div class="ai-trigger">
+              <div class="ai-trigger-info">
+                <div class="ai-avatar">🧠</div>
+                <div class="ai-trigger-text">
+                  <h3>一鍵生成台股走勢分析報告</h3>
+                  <p>AI 將綜合分析台股數據、國際時事、宏觀經濟，客觀評估多空情境</p>
+                </div>
+              </div>
+              <button class="btn btn-primary btn-lg" id="analyzeBtn">✨ 開始 AI 分析</button>
+            </div>
+            <div class="ai-report" id="aiReport">
+              <div class="ai-report-header">
+                <h4>📋 AI 分析報告</h4>
+                <span class="ai-report-time" id="reportTime"></span>
+              </div>
+              <div class="ai-report-content" id="reportContent"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ========== TAB 2: 自選股 ========== -->
+    <div class="tab-pane hidden" id="pane-watchlist">
+      <div class="watchlist-page">
+
+        <!-- Group Tabs Bar -->
+        <div class="wl-header card">
+          <div class="wl-group-scroll" id="wlGroupScroll">
+            <!-- Group tabs rendered by JS -->
+          </div>
+          <div class="wl-header-actions">
+            <button class="btn btn-ghost" id="wlRefreshBtn">🔄</button>
+            <button class="btn btn-primary" id="addGroupBtn">＋ 新增群組</button>
+          </div>
+        </div>
+
+        <!-- Add Group Inline Form -->
+        <div class="wl-add-group-form hidden" id="addGroupForm">
+          <input type="text" class="input-field" id="newGroupNameInput" placeholder="輸入群組名稱（例如：半導體、金融股）">
+          <button class="btn btn-primary" id="confirmAddGroupBtn">建立</button>
+          <button class="btn btn-ghost" id="cancelAddGroupBtn">取消</button>
+        </div>
+
+        <!-- Watchlist Table -->
+        <div class="card wl-table-card">
+          <div class="card-header">
+            <div class="card-title wl-current-group-title" id="wlCurrentGroupTitle">
+              <span class="icon">⭐</span> <span id="wlGroupName">我的自選</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn btn-ghost btn-sm" id="wlAddStockBtn">＋ 新增個股</button>
+              <button class="btn btn-danger btn-sm hidden" id="wlDeleteGroupBtn">🗑 刪除此群組</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding:0;">
+            <div class="stock-table-wrapper">
+              <table class="stock-table wl-table" id="wlTable">
+                <thead>
+                  <tr>
+                    <th>股票</th>
+                    <th>現價</th>
+                    <th>漲跌額</th>
+                    <th>漲跌幅</th>
+                    <th>成交量</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="wlTableBody">
+                  <tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">⭐</div><div class="empty-state-text">此群組尚無自選股<br>點擊「＋ 新增個股」搜尋加入</div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Add Stock Inline -->
+        <div class="wl-add-stock-form hidden" id="wlAddStockForm">
+          <div class="card" style="padding:1rem 1.5rem;">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span style="color:var(--text-secondary);font-size:0.9rem;">🔎</span>
+              <input type="text" class="input-field" id="wlStockSearchInput" placeholder="輸入股票代號，例如 2330" style="flex:1;">
+              <button class="btn btn-primary" id="wlStockSearchBtn">查詢並加入</button>
+              <button class="btn btn-ghost" id="wlCancelAddStockBtn">取消</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ========== TAB 3: 個股查詢 ========== -->
+    <div class="tab-pane hidden" id="pane-search">
+
+      <!-- Search Bar -->
+      <div class="card search-card">
         <div class="card-body">
           <div class="search-bar">
             <div class="search-input-wrapper">
@@ -98,93 +283,126 @@
             </div>
             <button class="btn btn-primary" id="searchBtn">查詢</button>
           </div>
-          <div class="stock-detail" id="stockDetail">
-            <div class="stock-detail-header">
-              <div>
-                <div class="stock-detail-name" id="detailName">--</div>
-                <div class="stock-detail-code" id="detailCode">--</div>
-              </div>
-              <div class="stock-detail-price" id="detailPrice">--</div>
-            </div>
-            <div class="stock-detail-grid" id="detailGrid"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Content Grid: Stocks + News -->
-    <section class="content-grid">
-      <!-- Hot Stocks -->
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><span class="icon">🔥</span> 熱門個股</div>
-          <button class="btn btn-ghost" id="refreshStocksBtn">🔄 刷新</button>
-        </div>
-        <div class="card-body">
-          <div class="stock-table-wrapper">
-            <table class="stock-table" id="hotStocksTable">
-              <thead>
-                <tr>
-                  <th>股票</th>
-                  <th>現價</th>
-                  <th>漲跌</th>
-                  <th>成交量</th>
-                </tr>
-              </thead>
-              <tbody id="hotStocksBody">
-                <tr><td colspan="4" class="empty-state"><div class="empty-state-icon">📈</div><div>載入中...</div></td></tr>
-              </tbody>
-            </table>
+          <!-- Quick Search Chips -->
+          <div class="quick-chips">
+            <span class="chip-label">熱門：</span>
+            <button class="chip" data-code="2330">台積電 2330</button>
+            <button class="chip" data-code="2317">鴻海 2317</button>
+            <button class="chip" data-code="2454">聯發科 2454</button>
+            <button class="chip" data-code="2882">國泰金 2882</button>
+            <button class="chip" data-code="3008">大立光 3008</button>
           </div>
         </div>
       </div>
 
-      <!-- International News -->
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><span class="icon">🌍</span> 國際財經時事</div>
-          <button class="btn btn-ghost" id="refreshNewsBtn">🔄 刷新</button>
-        </div>
-        <div class="card-body">
-          <div class="news-list" id="newsList">
-            <div class="empty-state">
-              <div class="empty-state-icon">📰</div>
-              <div>載入新聞中...</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+      <!-- Stock Detail -->
+      <div class="stock-detail-page hidden" id="stockDetailPage">
 
-    <!-- AI Analysis -->
-    <section class="ai-section">
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><span class="icon">🤖</span> Gemini AI 智慧分析</div>
-        </div>
-        <div class="card-body">
-          <div class="ai-trigger">
-            <div class="ai-trigger-info">
-              <div class="ai-avatar">🧠</div>
-              <div class="ai-trigger-text">
-                <h3>一鍵生成台股走勢分析報告</h3>
-                <p>AI 將綜合分析當前台股數據與國際時事，預測台股走勢</p>
-              </div>
+        <!-- Price Header -->
+        <div class="card sd-price-card">
+          <div class="sd-header">
+            <div class="sd-identity">
+              <div class="sd-name" id="sdName">--</div>
+              <div class="sd-code" id="sdCode">--</div>
             </div>
-            <button class="btn btn-primary btn-lg" id="analyzeBtn">
-              ✨ 開始 AI 分析
-            </button>
+            <div class="sd-price-block">
+              <div class="sd-price" id="sdPrice">--</div>
+              <div class="sd-change" id="sdChange">--</div>
+            </div>
           </div>
-          <div class="ai-report" id="aiReport">
-            <div class="ai-report-header">
-              <h4>📋 AI 分析報告</h4>
-              <span class="ai-report-time" id="reportTime"></span>
-            </div>
-            <div class="ai-report-content" id="reportContent"></div>
+          <div class="sd-actions">
+            <button class="btn btn-primary" id="sdAddToWatchlistBtn">⭐ 加入自選股</button>
+            <button class="btn btn-secondary" id="sdAskAiBtn">🤖 請 AI 分析此股</button>
+          </div>
+        </div>
+
+        <!-- Price Data Grid -->
+        <div class="sd-grid">
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">開盤價</div>
+            <div class="sd-stat-value" id="sdOpen">--</div>
+          </div>
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">最高價</div>
+            <div class="sd-stat-value" id="sdHigh" style="color:var(--stock-up)">--</div>
+          </div>
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">最低價</div>
+            <div class="sd-stat-value" id="sdLow" style="color:var(--stock-down)">--</div>
+          </div>
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">昨收價</div>
+            <div class="sd-stat-value" id="sdPrev">--</div>
+          </div>
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">成交量（張）</div>
+            <div class="sd-stat-value" id="sdVol">--</div>
+          </div>
+          <div class="card sd-stat-card">
+            <div class="sd-stat-label">漲跌幅</div>
+            <div class="sd-stat-value" id="sdChgPct">--</div>
+          </div>
+        </div>
+
+        <!-- AI Analysis for this stock (output area) -->
+        <div class="card ai-report hidden" id="sdAiReport">
+          <div class="card-header">
+            <div class="card-title"><span class="icon">🤖</span> AI 個股分析</div>
+            <span class="ai-report-time" id="sdReportTime"></span>
+          </div>
+          <div class="card-body">
+            <div class="ai-report-content" id="sdReportContent"></div>
           </div>
         </div>
       </div>
-    </section>
+
+    </div>
+
+    <!-- ========== TAB 4: AI 對話 ========== -->
+    <div class="tab-pane hidden" id="pane-chat">
+      <div class="chat-page">
+
+        <!-- Chat Context Bar -->
+        <div class="chat-context-bar">
+          <span class="chat-ctx-dot"></span>
+          <span class="chat-ctx-text" id="chatContextText">AI 已載入台股即時數據與國際新聞作為分析背景</span>
+        </div>
+
+        <!-- Messages Area -->
+        <div class="chat-messages" id="chatMessages">
+          <div class="chat-welcome">
+            <div class="chat-welcome-avatar">🤖</div>
+            <div class="chat-welcome-text">
+              <h3>你好！我是你的 AI 台股助理</h3>
+              <p>我會結合台股即時行情、國際宏觀經濟、地緣政治等因素，<strong>客觀</strong>分析市場多空情境與操作策略。</p>
+              <p style="color:var(--warning);font-size:0.82rem;margin-top:0.5rem;">⚠️ 所有分析僅供參考，不構成投資建議，請謹慎評估風險。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Prompts -->
+        <div class="quick-prompts" id="quickPrompts">
+          <button class="qp-btn" data-prompt="請分析今天台股的整體走勢，說明漲跌原因，並列出關鍵支撐與壓力位">📊 今日台股走勢分析</button>
+          <button class="qp-btn" data-prompt="請以客觀角度分析台積電（2330）目前的技術面與基本面，並說明可能的上漲與下跌情境">🔬 台積電深度分析</button>
+          <button class="qp-btn" data-prompt="目前美股、Fed 利率政策、日圓匯率、油價對台股的影響是什麼？請客觀分析。">🌍 國際因素對台股影響</button>
+          <button class="qp-btn" data-prompt="以目前市場狀況，我應該採取什麼操作策略？請分析積極、中性、保守三種策略的利弊。">💡 操作策略建議</button>
+          <button class="qp-btn" data-prompt="目前半導體產業鏈的情況如何？AI需求、供應鏈庫存對相關台股的影響？">🔧 半導體產業鏈分析</button>
+          <button class="qp-btn" data-prompt="請分析目前的風險因素，包括地緣政治、匯率風險、企業財報等，哪些是最需要注意的？">⚠️ 主要風險因素分析</button>
+        </div>
+
+        <!-- Input Bar -->
+        <div class="chat-input-area">
+          <textarea class="chat-textarea" id="chatInput" placeholder="輸入你的問題，例如：台積電現在值得買嗎？美股下跌對台股的影響？" rows="1"></textarea>
+          <button class="chat-send-btn" id="chatSendBtn" title="傳送">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- Footer -->
@@ -193,6 +411,6 @@
     <p style="margin-top:4px;">⚠️ 本系統僅供參考，不構成投資建議。投資有風險，請謹慎評估。</p>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
