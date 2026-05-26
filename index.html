@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AI 台股分析 Agent — 整合即時台股數據與國際時事，透過 Gemini AI 智慧分析台股走勢預測">
+  <title>AI 台股分析 Agent — 智慧走勢預測</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+</head>
+<body>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- API Key Setup Modal -->
+  <div class="setup-overlay" id="setupOverlay">
+    <div class="setup-card">
+      <div class="setup-header">
+        <div class="setup-icon">🔑</div>
+        <h2>歡迎使用 AI 台股分析</h2>
+        <p>請輸入你的 Google Gemini API Key 以啟用 AI 智慧分析功能。<br>API Key 僅儲存在你的瀏覽器中，不會上傳至任何伺服器。</p>
+      </div>
+      <div class="setup-body">
+        <div class="input-group">
+          <label for="apiKeyInput">Gemini API Key</label>
+          <input type="password" id="apiKeyInput" class="input-field" placeholder="AIzaSy...">
+          <div class="input-hint">🔒 安全儲存於本機 localStorage</div>
+        </div>
+        <div class="setup-actions">
+          <button class="btn btn-secondary" id="skipSetupBtn">稍後設定</button>
+          <button class="btn btn-primary" id="saveApiKeyBtn">儲存並啟動</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="header-inner">
+      <a class="logo" href="#">
+        <div class="logo-icon">📊</div>
+        <div>
+          <div class="logo-text">AI 台股分析 Agent</div>
+          <div class="logo-subtitle">Powered by Gemini AI</div>
+        </div>
+      </a>
+      <div class="header-actions">
+        <div class="header-status" id="marketStatus">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">偵測中...</span>
+        </div>
+        <button class="settings-btn" id="settingsBtn" title="設定 API Key">⚙️</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-container">
+
+    <!-- Market Overview -->
+    <section class="market-overview" id="marketOverview">
+      <div class="stat-card neutral" id="indexCard">
+        <div class="stat-label">加權指數 TAIEX</div>
+        <div class="stat-value" id="indexValue">--</div>
+        <div class="stat-change" id="indexChange">-- (--)</div>
+      </div>
+      <div class="stat-card neutral" id="volumeCard">
+        <div class="stat-label">成交量（億元）</div>
+        <div class="stat-value" id="volumeValue">--</div>
+        <div class="stat-change" id="volumeDesc">等待數據</div>
+      </div>
+      <div class="stat-card neutral" id="upDownCard">
+        <div class="stat-label">漲跌家數</div>
+        <div class="stat-value" id="upDownValue">-- / --</div>
+        <div class="stat-change" id="upDownDesc">上漲 / 下跌</div>
+      </div>
+      <div class="stat-card neutral" id="timeCard">
+        <div class="stat-label">資料更新時間</div>
+        <div class="stat-value" id="timeValue" style="font-size:1.1rem;">--</div>
+        <div class="stat-change" id="refreshInfo">
+          <span class="refresh-timer" id="refreshTimer"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stock Search -->
+    <section class="search-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"><span class="icon">🔍</span> 個股查詢</div>
+        </div>
+        <div class="card-body">
+          <div class="search-bar">
+            <div class="search-input-wrapper">
+              <span class="search-icon">🔎</span>
+              <input type="text" class="search-input" id="stockSearchInput" placeholder="輸入股票代號，例如：2330（台積電）、2317（鴻海）">
+            </div>
+            <button class="btn btn-primary" id="searchBtn">查詢</button>
+          </div>
+          <div class="stock-detail" id="stockDetail">
+            <div class="stock-detail-header">
+              <div>
+                <div class="stock-detail-name" id="detailName">--</div>
+                <div class="stock-detail-code" id="detailCode">--</div>
+              </div>
+              <div class="stock-detail-price" id="detailPrice">--</div>
+            </div>
+            <div class="stock-detail-grid" id="detailGrid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Content Grid: Stocks + News -->
+    <section class="content-grid">
+      <!-- Hot Stocks -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"><span class="icon">🔥</span> 熱門個股</div>
+          <button class="btn btn-ghost" id="refreshStocksBtn">🔄 刷新</button>
+        </div>
+        <div class="card-body">
+          <div class="stock-table-wrapper">
+            <table class="stock-table" id="hotStocksTable">
+              <thead>
+                <tr>
+                  <th>股票</th>
+                  <th>現價</th>
+                  <th>漲跌</th>
+                  <th>成交量</th>
+                </tr>
+              </thead>
+              <tbody id="hotStocksBody">
+                <tr><td colspan="4" class="empty-state"><div class="empty-state-icon">📈</div><div>載入中...</div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- International News -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"><span class="icon">🌍</span> 國際財經時事</div>
+          <button class="btn btn-ghost" id="refreshNewsBtn">🔄 刷新</button>
+        </div>
+        <div class="card-body">
+          <div class="news-list" id="newsList">
+            <div class="empty-state">
+              <div class="empty-state-icon">📰</div>
+              <div>載入新聞中...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Analysis -->
+    <section class="ai-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"><span class="icon">🤖</span> Gemini AI 智慧分析</div>
+        </div>
+        <div class="card-body">
+          <div class="ai-trigger">
+            <div class="ai-trigger-info">
+              <div class="ai-avatar">🧠</div>
+              <div class="ai-trigger-text">
+                <h3>一鍵生成台股走勢分析報告</h3>
+                <p>AI 將綜合分析當前台股數據與國際時事，預測台股走勢</p>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-lg" id="analyzeBtn">
+              ✨ 開始 AI 分析
+            </button>
+          </div>
+          <div class="ai-report" id="aiReport">
+            <div class="ai-report-header">
+              <h4>📋 AI 分析報告</h4>
+              <span class="ai-report-time" id="reportTime"></span>
+            </div>
+            <div class="ai-report-content" id="reportContent"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <p>AI 台股分析 Agent © 2026 — 資料來源：台灣證券交易所 TWSE | 分析引擎：Google Gemini AI</p>
+    <p style="margin-top:4px;">⚠️ 本系統僅供參考，不構成投資建議。投資有風險，請謹慎評估。</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
