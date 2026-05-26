@@ -7,15 +7,15 @@
 // Configuration
 // ============================================
 const CONFIG = {
-  // CORS Proxy
-  CORS_PROXY: 'https://corsproxy.io/?url=',
+  // CORS Proxy (Local Python Server)
+  CORS_PROXY: 'http://localhost:8000/api/twse?url=',
 
   // TWSE APIs
   TWSE_REALTIME: 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp',
   TWSE_OPENAPI: 'https://openapi.twse.com.tw/v1',
 
   // Gemini AI
-  GEMINI_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+  GEMINI_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro:generateContent',
 
   // News RSS sources (via rss2json)
   RSS2JSON: 'https://api.rss2json.com/v1/api.json',
@@ -212,11 +212,13 @@ class StockAPI {
     try {
       const proxyUrl = CONFIG.CORS_PROXY + encodeURIComponent(url);
       const res = await fetch(proxyUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (!data || data.msgArray === undefined) throw new Error('Invalid response');
       return data.msgArray || [];
     } catch (err) {
-      console.warn('TWSE Realtime API failed, using fallback:', err);
-      return this.getFallbackData(codes);
+      console.warn('TWSE Realtime API failed:', err);
+      return [];
     }
   }
 
@@ -250,48 +252,7 @@ class StockAPI {
     return data;
   }
 
-  /**
-   * Fallback simulated data when API fails
-   */
-  static getFallbackData(codes) {
-    const stockNames = {
-      'tse_t00.tw': { n: '加權指數', z: '23456.78', y: '23320.50', v: '3500', o: '23380.00', h: '23500.12', l: '23300.45', c: 't00' },
-      'tse_2330.tw': { n: '台積電', z: '1050', y: '1035', v: '28500', o: '1040', h: '1055', l: '1030', c: '2330' },
-      'tse_2317.tw': { n: '鴻海', z: '178.5', y: '176', v: '45000', o: '177', h: '180', l: '175.5', c: '2317' },
-      'tse_2454.tw': { n: '聯發科', z: '1380', y: '1365', v: '8200', o: '1370', h: '1395', l: '1360', c: '2454' },
-      'tse_2308.tw': { n: '台達電', z: '385', y: '382', v: '12000', o: '383', h: '388', l: '380', c: '2308' },
-      'tse_3711.tw': { n: '日月光投控', z: '162', y: '159.5', v: '22000', o: '160', h: '163.5', l: '159', c: '3711' },
-      'tse_2881.tw': { n: '富邦金', z: '82.3', y: '81.5', v: '35000', o: '81.8', h: '82.8', l: '81.2', c: '2881' },
-      'tse_2882.tw': { n: '國泰金', z: '62.5', y: '62', v: '28000', o: '62.2', h: '63', l: '61.8', c: '2882' },
-      'tse_2303.tw': { n: '聯電', z: '56.8', y: '56.2', v: '40000', o: '56.5', h: '57.2', l: '56', c: '2303' },
-      'tse_2412.tw': { n: '中華電', z: '128.5', y: '128', v: '8500', o: '128', h: '129', l: '127.5', c: '2412' },
-      'tse_2886.tw': { n: '兆豐金', z: '44.2', y: '43.8', v: '30000', o: '43.9', h: '44.5', l: '43.7', c: '2886' },
-      'tse_3008.tw': { n: '大立光', z: '2380', y: '2350', v: '1200', o: '2360', h: '2400', l: '2340', c: '3008' },
-      'tse_2891.tw': { n: '中信金', z: '32.5', y: '32.2', v: '45000', o: '32.3', h: '32.8', l: '32', c: '2891' },
-    };
 
-    return codes.map(code => {
-      const base = stockNames[code];
-      if (!base) return null;
-
-      // Add small random variation to make it look live
-      const variation = (Math.random() - 0.5) * 2;
-      const z = (parseFloat(base.z) + variation).toFixed(2);
-
-      return {
-        c: base.c,
-        n: base.n,
-        z: z,
-        y: base.y,
-        v: base.v,
-        o: base.o,
-        h: base.h,
-        l: base.l,
-        tlong: Date.now().toString(),
-        ex: 'tse',
-      };
-    }).filter(Boolean);
-  }
 }
 
 // ============================================
