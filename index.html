@@ -360,48 +360,61 @@
 
     <!-- ========== TAB 4: AI 對話 ========== -->
     <div class="tab-pane hidden" id="pane-chat">
-      <div class="chat-page">
+      <div class="chat-layout">
 
-        <!-- Chat Context Bar -->
-        <div class="chat-context-bar">
-          <span class="chat-ctx-dot"></span>
-          <span class="chat-ctx-text" id="chatContextText">AI 已載入台股即時數據與國際新聞作為分析背景</span>
-        </div>
+        <!-- 左側邊欄：對話清單 -->
+        <aside class="conv-sidebar">
+          <button class="btn btn-primary new-conv-btn" id="newConvBtn">＋ 新增對話</button>
+          <div class="conv-list" id="convList">
+            <div class="conv-empty">載入中...</div>
+          </div>
+        </aside>
 
-        <!-- Messages Area -->
-        <div class="chat-messages" id="chatMessages">
-          <div class="chat-welcome">
-            <div class="chat-welcome-avatar">🤖</div>
-            <div class="chat-welcome-text">
-              <h3>你好！我是你的 AI 台股助理</h3>
-              <p>我會結合台股即時行情、國際宏觀經濟、地緣政治等因素，<strong>客觀</strong>分析市場多空情境與操作策略。</p>
-              <p style="color:var(--warning);font-size:0.82rem;margin-top:0.5rem;">⚠️ 所有分析僅供參考，不構成投資建議，請謹慎評估風險。</p>
+        <!-- 右側：對話區 -->
+        <div class="chat-page">
+
+          <!-- Chat Context Bar -->
+          <div class="chat-context-bar">
+            <span class="chat-ctx-dot"></span>
+            <span class="chat-ctx-text" id="chatContextText">AI 已載入台股即時數據與國際新聞作為分析背景</span>
+          </div>
+
+          <!-- Messages Area -->
+          <div class="chat-messages" id="chatMessages">
+            <div class="chat-welcome">
+              <div class="chat-welcome-avatar">🤖</div>
+              <div class="chat-welcome-text">
+                <h3>你好！我是你的 AI 台股助理</h3>
+                <p>我會結合台股即時行情、國際宏觀經濟、地緣政治等因素，<strong>客觀</strong>分析市場多空情境與操作策略。</p>
+                <p style="color:var(--warning);font-size:0.82rem;margin-top:0.5rem;">⚠️ 所有分析僅供參考，不構成投資建議，請謹慎評估風險。</p>
+              </div>
             </div>
           </div>
-        </div>
 
-        <!-- Quick Prompts -->
-        <div class="quick-prompts" id="quickPrompts">
-          <button class="qp-btn" data-prompt="請分析今天台股的整體走勢，說明漲跌原因，並列出關鍵支撐與壓力位">📊 今日台股走勢分析</button>
-          <button class="qp-btn" data-prompt="請以客觀角度分析台積電（2330）目前的技術面與基本面，並說明可能的上漲與下跌情境">🔬 台積電深度分析</button>
-          <button class="qp-btn" data-prompt="目前美股、Fed 利率政策、日圓匯率、油價對台股的影響是什麼？請客觀分析。">🌍 國際因素對台股影響</button>
-          <button class="qp-btn" data-prompt="以目前市場狀況，我應該採取什麼操作策略？請分析積極、中性、保守三種策略的利弊。">💡 操作策略建議</button>
-          <button class="qp-btn" data-prompt="目前半導體產業鏈的情況如何？AI需求、供應鏈庫存對相關台股的影響？">🔧 半導體產業鏈分析</button>
-          <button class="qp-btn" data-prompt="請分析目前的風險因素，包括地緣政治、匯率風險、企業財報等，哪些是最需要注意的？">⚠️ 主要風險因素分析</button>
-        </div>
+          <!-- Quick Prompts -->
+          <div class="quick-prompts" id="quickPrompts">
+            <button class="qp-btn" data-prompt="請分析今天台股的整體走勢，說明漲跌原因，並列出關鍵支撐與壓力位">📊 今日台股走勢分析</button>
+            <button class="qp-btn" data-prompt="請以客觀角度分析台積電（2330）目前的技術面與基本面，並說明可能的上漲與下跌情境">🔬 台積電深度分析</button>
+            <button class="qp-btn" data-prompt="目前美股、Fed 利率政策、日圓匯率、油價對台股的影響是什麼？請客觀分析。">🌍 國際因素對台股影響</button>
+            <button class="qp-btn" data-prompt="以目前市場狀況，我應該採取什麼操作策略？請分析積極、中性、保守三種策略的利弊。">💡 操作策略建議</button>
+            <button class="qp-btn" data-prompt="目前半導體產業鏈的情況如何？AI需求、供應鏈庫存對相關台股的影響？">🔧 半導體產業鏈分析</button>
+            <button class="qp-btn" data-prompt="請分析目前的風險因素，包括地緣政治、匯率風險、企業財報等，哪些是最需要注意的？">⚠️ 主要風險因素分析</button>
+          </div>
 
-        <!-- Input Bar -->
-        <div class="chat-input-area">
-          <textarea class="chat-textarea" id="chatInput" placeholder="輸入你的問題，例如：台積電現在值得買嗎？美股下跌對台股的影響？" rows="1"></textarea>
-          <button class="chat-send-btn" id="chatSendBtn" title="傳送">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <line x1="22" y1="2" x2="11" y2="13"></line>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-            </svg>
-          </button>
+          <!-- Input Bar -->
+          <div class="chat-input-area">
+            <textarea class="chat-textarea" id="chatInput" placeholder="輸入你的問題，例如：台積電現在值得買嗎？美股下跌對台股的影響？" rows="1"></textarea>
+            <button class="chat-send-btn" id="chatSendBtn" title="傳送">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
     </div>
+
 
   </main>
 
@@ -411,6 +424,6 @@
     <p style="margin-top:4px;">⚠️ 本系統僅供參考，不構成投資建議。投資有風險，請謹慎評估。</p>
   </footer>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

@@ -422,7 +422,7 @@ class GeminiAI {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents,
-        generationConfig: { temperature: 0.75, maxOutputTokens: 4096 },
+        generationConfig: { temperature: 0.75, maxOutputTokens: 16384 },
       }),
     });
 
@@ -956,15 +956,162 @@ class StockSearchView {
 }
 
 // ============================================
+// Conversation API — 後端 SQLite 封裝
+// ============================================
+class ConversationAPI {
+  static BASE = 'http://localhost:8000/api/conversations';
+
+  static async list() {
+    const r = await fetch(this.BASE); return r.json();
+  }
+  static async create(title = '新對話') {
+    const r = await fetch(this.BASE, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title })
+    }); return r.json();
+  }
+  static async getMessages(id) {
+    const r = await fetch(`${this.BASE}/${id}/messages`); return r.json();
+  }
+  static async addMessage(id, role, content) {
+    const r = await fetch(`${this.BASE}/${id}/messages`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, content })
+    }); return r.json();
+  }
+  static async rename(id, title) {
+    const r = await fetch(`${this.BASE}/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title })
+    }); return r.json();
+  }
+  static async del(id) {
+    const r = await fetch(`${this.BASE}/${id}`, { method: 'DELETE' }); return r.json();
+  }
+  static async importLegacy(messages) {
+    const r = await fetch(`${this.BASE}/import`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages })
+    }); return r.json();
+  }
+}
+
+// ============================================
+// Conversation Sidebar
+// ============================================
+class ConversationSidebar {
+  constructor(chatController) {
+    this.chat = chatController;
+    this.conversations = [];
+  }
+
+  async init() {
+    document.getElementById('newConvBtn').addEventListener('click', () => this.newConversation());
+    await this.refresh();
+    await this._migrateLegacy();
+  }
+
+  async _migrateLegacy() {
+    const KEY = 'ai_chat_history_v1';
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return;
+      const msgs = JSON.parse(raw);
+      if (!Array.isArray(msgs) || msgs.length === 0) { localStorage.removeItem(KEY); return; }
+      await ConversationAPI.importLegacy(msgs);
+      localStorage.removeItem(KEY);
+      await this.refresh();
+      Toast.show('已將舊版對話紀錄匯入資料庫 ✅', 'success', 4000);
+    } catch (e) { console.warn('Legacy migration failed:', e); }
+  }
+
+  async refresh() {
+    try { this.conversations = await ConversationAPI.list(); }
+    catch { this.conversations = []; }
+    this.render();
+  }
+
+  render() {
+    const list = document.getElementById('convList');
+    if (this.conversations.length === 0) {
+      list.innerHTML = '<div class="conv-empty">尚無對話紀錄<br>點擊「＋ 新增對話」開始</div>';
+      return;
+    }
+    list.innerHTML = this.conversations.map(c => {
+      const isActive = c.id === this.chat.currentConvId;
+      const date = c.updated_at ? c.updated_at.slice(0, 10) : '';
+      return `
+        <div class="conv-item ${isActive ? 'active' : ''}" data-id="${c.id}">
+          <div class="conv-item-body" data-id="${c.id}">
+            <div class="conv-title">${this._esc(c.title)}</div>
+            <div class="conv-date">${date}</div>
+          </div>
+          <div class="conv-item-actions">
+            <button class="conv-btn conv-rename-btn" data-id="${c.id}" title="重新命名">✏️</button>
+            <button class="conv-btn conv-delete-btn" data-id="${c.id}" title="刪除對話">🗑</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('.conv-item-body').forEach(el =>
+      el.addEventListener('click', () => this.chat.loadConversation(Number(el.dataset.id)))
+    );
+    list.querySelectorAll('.conv-rename-btn').forEach(btn =>
+      btn.addEventListener('click', e => { e.stopPropagation(); this.renamePrompt(Number(btn.dataset.id)); })
+    );
+    list.querySelectorAll('.conv-delete-btn').forEach(btn =>
+      btn.addEventListener('click', e => { e.stopPropagation(); this.deleteConv(Number(btn.dataset.id)); })
+    );
+  }
+
+  async newConversation() {
+    try {
+      const conv = await ConversationAPI.create('新對話');
+      this.chat.currentConvId = conv.id;
+      this.chat.messages = [];
+      this.chat.renderMessages();
+      await this.refresh();
+    } catch { Toast.show('建立對話失敗，請確認伺服器已啟動', 'error'); }
+  }
+
+  async renamePrompt(id) {
+    const conv = this.conversations.find(c => c.id === id);
+    const newTitle = prompt('請輸入新標題：', conv?.title || '');
+    if (!newTitle || !newTitle.trim()) return;
+    try { await ConversationAPI.rename(id, newTitle.trim()); await this.refresh(); }
+    catch { Toast.show('改名失敗', 'error'); }
+  }
+
+  async deleteConv(id) {
+    const conv = this.conversations.find(c => c.id === id);
+    if (!confirm(`確定刪除「${conv?.title}」嗎？此操作無法復原。`)) return;
+    try {
+      await ConversationAPI.del(id);
+      if (this.chat.currentConvId === id) {
+        this.chat.currentConvId = null;
+        this.chat.messages = [];
+        this.chat.renderMessages();
+      }
+      await this.refresh();
+      Toast.show('對話已刪除', 'info');
+    } catch { Toast.show('刪除失敗', 'error'); }
+  }
+
+  _esc(t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+}
+
+// ============================================
 // AI Chat Controller (Tab 4: AI 對話)
 // ============================================
 class AIChatController {
   constructor() {
-    this.messages = []; // { role: 'user'|'assistant', content: string }
+    this.messages = [];
+    this.currentConvId = null;
     this.isLoading = false;
+    this.sidebar = new ConversationSidebar(this);
   }
 
-  init() {
+  async init() {
     document.getElementById('chatSendBtn').addEventListener('click', () => this.send());
     const textarea = document.getElementById('chatInput');
     textarea.addEventListener('keydown', e => {
@@ -974,13 +1121,32 @@ class AIChatController {
       textarea.style.height = 'auto';
       textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
     });
-
-    document.querySelectorAll('.qp-btn').forEach(btn => {
+    document.querySelectorAll('.qp-btn').forEach(btn =>
       btn.addEventListener('click', () => {
         document.getElementById('chatInput').value = btn.dataset.prompt;
         this.send();
-      });
-    });
+      })
+    );
+
+    await this.sidebar.init();
+    // 自動載入最新對話
+    if (this.sidebar.conversations.length > 0) {
+      await this.loadConversation(this.sidebar.conversations[0].id);
+    }
+  }
+
+  async loadConversation(id) {
+    this.currentConvId = id;
+    try {
+      const msgs = await ConversationAPI.getMessages(id);
+      this.messages = msgs.map(m => ({ role: m.role, content: m.content }));
+    } catch { this.messages = []; }
+    this.renderMessages();
+    this.sidebar.render();
+    setTimeout(() => {
+      const c = document.getElementById('chatMessages');
+      if (c) c.scrollTop = c.scrollHeight;
+    }, 50);
   }
 
   async send(overrideText) {
@@ -990,10 +1156,21 @@ class AIChatController {
       window.app.showSetup();
       return;
     }
-
     const textarea = document.getElementById('chatInput');
     const text = (overrideText || textarea.value).trim();
     if (!text) return;
+
+    // 沒有當前對話時自動建立
+    if (!this.currentConvId) {
+      try {
+        const conv = await ConversationAPI.create('新對話');
+        this.currentConvId = conv.id;
+        await this.sidebar.refresh();
+      } catch {
+        Toast.show('無法建立對話，請確認伺服器已啟動', 'error');
+        return;
+      }
+    }
 
     textarea.value = '';
     textarea.style.height = 'auto';
@@ -1003,15 +1180,15 @@ class AIChatController {
     this.isLoading = true;
     this.setInputEnabled(false);
 
+    try { await ConversationAPI.addMessage(this.currentConvId, 'user', text); } catch {}
+    await this.sidebar.refresh(); // 更新標題（後端自動命名）
+
     try {
-      const reply = await GeminiAI.chat(
-        this.messages,
-        window.app.dashboard.stockData,
-        window.app.dashboard.newsData
-      );
+      const reply = await GeminiAI.chat(this.messages, window.app.dashboard.stockData, window.app.dashboard.newsData);
       this.removeThinking();
       this.messages.push({ role: 'assistant', content: reply });
       this.renderMessages();
+      try { await ConversationAPI.addMessage(this.currentConvId, 'assistant', reply); } catch {}
     } catch (err) {
       this.removeThinking();
       this.messages.push({ role: 'assistant', content: `❌ 發生錯誤：${err.message}` });
@@ -1024,11 +1201,17 @@ class AIChatController {
 
   renderMessages() {
     const container = document.getElementById('chatMessages');
-    // Keep welcome message, remove old msg bubbles
-    const welcome = container.querySelector('.chat-welcome');
     container.innerHTML = '';
-    if (welcome) container.appendChild(welcome);
-
+    if (this.messages.length === 0) {
+      container.innerHTML = `<div class="chat-welcome">
+        <div class="chat-welcome-avatar">🤖</div>
+        <div class="chat-welcome-text">
+          <h3>你好！我是你的 AI 台股助理</h3>
+          <p>我會結合台股即時行情、國際宏觀經濟、地緣政治等因素，<strong>客觀</strong>分析市場多空情境與操作策略。</p>
+          <p style="color:var(--warning);font-size:0.82rem;margin-top:0.5rem;">⚠️ 所有分析僅供參考，不構成投資建議，請謹慎評估風險。</p>
+        </div></div>`;
+      return;
+    }
     this.messages.forEach(msg => {
       const div = document.createElement('div');
       div.className = `chat-msg ${msg.role === 'user' ? 'user' : 'ai'}`;
@@ -1043,8 +1226,7 @@ class AIChatController {
   showThinking() {
     const container = document.getElementById('chatMessages');
     const div = document.createElement('div');
-    div.className = 'chat-msg ai';
-    div.id = 'thinkingMsg';
+    div.className = 'chat-msg ai'; div.id = 'thinkingMsg';
     div.innerHTML = `
       <div class="chat-msg-avatar">🤖</div>
       <div class="chat-thinking">
@@ -1055,24 +1237,15 @@ class AIChatController {
     container.scrollTop = container.scrollHeight;
   }
 
-  removeThinking() {
-    document.getElementById('thinkingMsg')?.remove();
-  }
-
+  removeThinking() { document.getElementById('thinkingMsg')?.remove(); }
   setInputEnabled(enabled) {
     document.getElementById('chatInput').disabled = !enabled;
     document.getElementById('chatSendBtn').disabled = !enabled;
   }
-
-  escapeHtml(text) {
-    return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  }
-
-  sendPrompt(text) {
-    document.getElementById('chatInput').value = text;
-    this.send();
-  }
+  escapeHtml(text) { return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  sendPrompt(text) { document.getElementById('chatInput').value = text; this.send(); }
 }
+
 
 // ============================================
 // Watchlist Modal (for "Add to watchlist")
