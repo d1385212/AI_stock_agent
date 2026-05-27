@@ -191,20 +191,40 @@ class WatchlistManager {
 // ============================================
 class StockAPI {
   static async proxyFetch(url) {
-    const proxyUrl = CONFIG.CORS_PROXY + encodeURIComponent(url);
-    const res = await fetch(proxyUrl);
+    // 加 _t 參數防止瀏覽器快取
+    const sep = url.includes('?') ? '&' : '?';
+    const bustUrl = url + sep + '_t=' + Date.now();
+    const proxyUrl = CONFIG.CORS_PROXY + encodeURIComponent(bustUrl);
+    const res = await fetch(proxyUrl, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
 
   static async getIndex() {
+    // 優先使用即時大盤 API（盤中才會更新 z 欄位）
+    try {
+      const url = 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0';
+      const data = await this.proxyFetch(url);
+      const item = data?.msgArray?.[0];
+      if (item) {
+        // 盤中：item.z 有值；盤後/假日：item.z 為 '-'，改用 item.y（昨收）
+        const price = (item.z && item.z !== '-' && item.z !== '--') ? item.z : item.y;
+        const prev  = item.y || price;
+        // MIS API：m = 成交金額（千元），換算成億元
+        const volBil = item.m ? (parseFloat(item.m) / 1e5).toFixed(2) : '--';
+        return { c: 'TAIEX', n: '加權指數', z: price || '--', y: prev || '--', v: volBil };
+      }
+    } catch (err) {
+      console.warn('MIS index API failed:', err);
+    }
+    // Fallback：TWSE OpenAPI 歷史收盤資料
     try {
       const url = `${CONFIG.TWSE_OPENAPI}/exchangeReport/FMTQIK`;
       const data = await this.proxyFetch(url);
       if (data && data.length > 0) {
         const latest = data[data.length - 1];
         const indexVal = parseFloat(latest.TAIEX?.replace(/,/g, '') || 0);
-        const change = parseFloat(latest.Change?.replace(/,/g, '') || 0);
+        const change   = parseFloat(latest.Change?.replace(/,/g, '') || 0);
         const tradeVal = parseFloat(latest.TradeValue?.replace(/,/g, '') || 0);
         return {
           c: 'TAIEX', n: '加權指數',
@@ -214,14 +234,8 @@ class StockAPI {
         };
       }
     } catch (err) {
-      console.warn('TWSE index API failed:', err);
+      console.warn('TWSE FMTQIK fallback failed:', err);
     }
-    try {
-      const url = 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0';
-      const data = await this.proxyFetch(url);
-      const item = data?.msgArray?.[0];
-      if (item) return { c: 'TAIEX', n: '加權指數', z: item.z || item.y || '--', y: item.y || '--', v: item.v || '--' };
-    } catch {}
     return null;
   }
 
