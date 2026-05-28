@@ -12,12 +12,25 @@ const CONFIG = {
   GEMINI_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
   RSS2JSON: 'https://api.rss2json.com/v1/api.json',
   NEWS_FEEDS: [
-    { name: 'Reuters', url: 'https://www.reutersagency.com/feed/?best-topics=business-finance&post_type=best' },
-    { name: 'CNBC', url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114' },
-    { name: '經濟日報', url: 'https://money.udn.com/rssfeed/news/1001/5591/rss2.xml' },
+    // ── 財經新聞 ─────────────────────────────────────────────
+    { name: 'Reuters財經', url: 'https://www.reutersagency.com/feed/?best-topics=business-finance&post_type=best', category: 'finance' },
+    { name: 'CNBC', url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114', category: 'finance' },
+    { name: '經濟日報', url: 'https://money.udn.com/rssfeed/news/1001/5591/rss2.xml', category: 'finance' },
+    // ── 突發／地緣政治新聞（關鍵！涵蓋軍事衝突、地緣政治）────────
+    { name: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml', category: 'geopolitical' },
+    { name: 'Reuters突發', url: 'https://feeds.reuters.com/reuters/topNews', category: 'geopolitical' },
+    { name: 'Al Jazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml', category: 'geopolitical' },
+    { name: 'Focus Taiwan', url: 'https://focustaiwan.tw/rss/aall.xml', category: 'geopolitical' },
   ],
-  HOT_STOCKS: ['2330','2317','2454','2308','3711','2881','2882','2303','2412','2886','3008','2891'],
-  REFRESH_INTERVAL: 60000,
+  // 地緣政治風險關鍵字（偵測重大事件用）
+  GEOPOLITICAL_KEYWORDS: [
+    'attack', 'strike', 'missile', 'military', 'war', 'conflict', 'sanction',
+    'Iran', 'Israel', 'Russia', 'Ukraine', 'China', 'Taiwan Strait', 'North Korea',
+    '攻擊', '軍事', '導彈', '戰爭', '衝突', '制裁', '伊朗', '以色列', '俄羅斯', '台海',
+    'explosion', 'nuclear', 'troops', 'invasion', 'airstrike', 'naval',
+  ],
+  HOT_STOCKS: ['2330', '2317', '2454', '2308', '3711', '2881', '2882', '2303', '2412', '2886', '3008', '2891'],
+  STOCK_REFRESH_INTERVAL: 60000, // 股票行情自動刷新（每分鐘），新聞不在此列
 };
 
 // ============================================
@@ -132,7 +145,7 @@ class WatchlistManager {
         const data = JSON.parse(raw);
         if (Array.isArray(data) && data.length > 0) return data;
       }
-    } catch {}
+    } catch { }
     return this.defaultGroups();
   }
 
@@ -209,7 +222,7 @@ class StockAPI {
       if (item) {
         // 盤中：item.z 有值；盤後/假日：item.z 為 '-'，改用 item.y（昨收）
         const price = (item.z && item.z !== '-' && item.z !== '--') ? item.z : item.y;
-        const prev  = item.y || price;
+        const prev = item.y || price;
         // MIS API：m = 成交金額（千元），換算成億元
         const volBil = item.m ? (parseFloat(item.m) / 1e5).toFixed(2) : '--';
         return { c: 'TAIEX', n: '加權指數', z: price || '--', y: prev || '--', v: volBil };
@@ -224,7 +237,7 @@ class StockAPI {
       if (data && data.length > 0) {
         const latest = data[data.length - 1];
         const indexVal = parseFloat(latest.TAIEX?.replace(/,/g, '') || 0);
-        const change   = parseFloat(latest.Change?.replace(/,/g, '') || 0);
+        const change = parseFloat(latest.Change?.replace(/,/g, '') || 0);
         const tradeVal = parseFloat(latest.TradeValue?.replace(/,/g, '') || 0);
         return {
           c: 'TAIEX', n: '加權指數',
@@ -279,7 +292,7 @@ class StockAPI {
     try {
       const data = await this.getRealtimeByTWSE(CONFIG.HOT_STOCKS);
       if (data && data.length > 0) return data;
-    } catch {}
+    } catch { }
     return this.getClosingPrices(CONFIG.HOT_STOCKS);
   }
 
@@ -288,7 +301,7 @@ class StockAPI {
     try {
       const data = await this.getRealtimeByTWSE([cleanCode]);
       if (data && data.length > 0) return [data[0]];
-    } catch {}
+    } catch { }
     const closing = await this.getClosingPrices([cleanCode]);
     if (closing.length > 0) return [closing[0]];
     return [];
@@ -308,7 +321,7 @@ class StockAPI {
         }
         return data;
       }
-    } catch {}
+    } catch { }
     return this.getClosingPrices(codes);
   }
 }
@@ -317,36 +330,71 @@ class StockAPI {
 // News Service
 // ============================================
 class NewsService {
+  /**
+   * 偵測新聞標題是否含地緣政治風險關鍵字
+   */
+  static isGeopolitical(title, description = '') {
+    const text = (title + ' ' + description).toLowerCase();
+    return CONFIG.GEOPOLITICAL_KEYWORDS.some(kw => text.includes(kw.toLowerCase()));
+  }
+
   static async fetchNews() {
     const allNews = [];
-    for (const feed of CONFIG.NEWS_FEEDS) {
+    const fetchPromises = CONFIG.NEWS_FEEDS.map(async (feed) => {
       try {
-        const url = `${CONFIG.RSS2JSON}?rss_url=${encodeURIComponent(feed.url)}`;
-        const res = await fetch(url);
+        const url = `${CONFIG.RSS2JSON}?rss_url=${encodeURIComponent(feed.url)}&count=15`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
         const data = await res.json();
         if (data.items) {
-          data.items.forEach(item => allNews.push({
-            title: item.title, link: item.link,
-            source: feed.name, pubDate: item.pubDate,
-            description: item.description?.replace(/<[^>]*>/g, '').substring(0, 150) || '',
-          }));
+          data.items.forEach(item => {
+            const desc = item.description?.replace(/<[^>]*>/g, '').substring(0, 200) || '';
+            const isGeo = feed.category === 'geopolitical' || this.isGeopolitical(item.title, desc);
+            allNews.push({
+              title: item.title,
+              link: item.link,
+              source: feed.name,
+              pubDate: item.pubDate,
+              description: desc,
+              category: feed.category || 'finance',
+              isGeopolitical: isGeo,
+            });
+          });
         }
-      } catch {}
-    }
+      } catch (e) {
+        console.warn(`[NewsService] Failed to fetch ${feed.name}:`, e.message || e);
+      }
+    });
+
+    // 並行抓取所有 feed，加快速度
+    await Promise.allSettled(fetchPromises);
+
     if (allNews.length === 0) return this.getFallbackNews();
-    allNews.sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));
-    return allNews.slice(0, 15);
+
+    // 排序：先依地緣政治旗標，再依時間
+    allNews.sort((a, b) => {
+      if (a.isGeopolitical !== b.isGeopolitical) return a.isGeopolitical ? -1 : 1;
+      return new Date(b.pubDate) - new Date(a.pubDate);
+    });
+
+    return allNews.slice(0, 25); // 擴大到 25 則，確保 AI 有足夠資訊
+  }
+
+  /**
+   * 從 newsData 中單獨取出地緣政治重大事件，供 AI 優先分析
+   */
+  static extractGeopoliticalAlerts(newsData) {
+    return (newsData || []).filter(n => n.isGeopolitical);
   }
 
   static getFallbackNews() {
     const now = new Date();
     return [
-      { title: '聯準會暗示可能暫停升息，全球市場反應正面', source: 'Reuters', pubDate: new Date(now - 3600000).toISOString(), link: '#', description: '美聯儲最新政策聲明暗示通膨持續放緩，升息週期可能接近尾聲...' },
-      { title: 'AI 晶片需求持續增長，台積電先進製程滿載', source: 'CNBC', pubDate: new Date(now - 7200000).toISOString(), link: '#', description: '生成式AI應用蓬勃發展，Nvidia、AMD訂單持續湧入...' },
-      { title: '中國製造業PMI回升，亞股普遍走強', source: 'Reuters', pubDate: new Date(now - 10800000).toISOString(), link: '#', description: '中國5月PMI數據優於預期，帶動亞太股市普遍上漲...' },
-      { title: '日圓持續走弱，日本央行態度成市場焦點', source: 'CNBC', pubDate: new Date(now - 14400000).toISOString(), link: '#', description: '日圓兌美元持續在低位震盪，市場關注日銀政策動向...' },
-      { title: '台積電法說會重申全年目標，外資上調評等', source: '經濟日報', pubDate: new Date(now - 18000000).toISOString(), link: '#', description: '台積電在法說會維持全年美元營收成長展望，多家外資上調目標價...' },
-      { title: '美股科技股領漲，那斯達克指數再創高', source: 'CNBC', pubDate: new Date(now - 21600000).toISOString(), link: '#', description: '受AI需求樂觀情緒驅動，那斯達克綜合指數本周持續走高...' },
+      { title: '聯準會暗示可能暫停升息，全球市場反應正面', source: 'Reuters財經', pubDate: new Date(now - 3600000).toISOString(), link: '#', description: '美聯儲最新政策聲明暗示通膨持續放緩，升息週期可能接近尾聲...', category: 'finance', isGeopolitical: false },
+      { title: 'AI 晶片需求持續增長，台積電先進製程滿載', source: 'CNBC', pubDate: new Date(now - 7200000).toISOString(), link: '#', description: '生成式AI應用蓬勃發展，Nvidia、AMD訂單持續湧入...', category: 'finance', isGeopolitical: false },
+      { title: '中東地緣政治緊張，油價波動影響全球市場', source: 'BBC World', pubDate: new Date(now - 10800000).toISOString(), link: '#', description: '中東局勢升溫，布蘭特原油價格波動，全球避險情緒升溫...', category: 'geopolitical', isGeopolitical: true },
+      { title: '日圓持續走弱，日本央行態度成市場焦點', source: 'CNBC', pubDate: new Date(now - 14400000).toISOString(), link: '#', description: '日圓兌美元持續在低位震盪，市場關注日銀政策動向...', category: 'finance', isGeopolitical: false },
+      { title: '台積電法說會重申全年目標，外資上調評等', source: '經濟日報', pubDate: new Date(now - 18000000).toISOString(), link: '#', description: '台積電在法說會維持全年美元營收成長展望，多家外資上調目標價...', category: 'finance', isGeopolitical: false },
+      { title: '美股科技股領漲，那斯達克指數再創高', source: 'CNBC', pubDate: new Date(now - 21600000).toISOString(), link: '#', description: '受AI需求樂觀情緒驅動，那斯達克綜合指數本周持續走高...', category: 'finance', isGeopolitical: false },
     ];
   }
 }
@@ -362,7 +410,8 @@ class GeminiAI {
     context += `1. 必須客觀分析，同時提出利多與利空因素，不可單方向唱多或唱空\n`;
     context += `2. 所有建議須附上風險提醒\n`;
     context += `3. 分析要涵蓋：技術面、基本面、籌碼面、宏觀經濟、地緣政治等多個維度\n`;
-    context += `4. 明確標示不確定性，避免過度自信的預測\n\n`;
+    context += `4. 明確標示不確定性，避免過度自信的預測\n`;
+    context += `5. ⚠️ 若新聞中出現軍事衝突、地緣政治突發事件（如：攻擊行動、導彈、制裁、戰爭），必須在分析開頭以「🚨 地緣政治警報」段落優先呈現，並評估其對台股、亞股的即時衝擊\n\n`;
 
     if (stockData?.index) {
       const idx = stockData.index;
@@ -382,11 +431,25 @@ class GeminiAI {
       context += '\n';
     }
 
-    if (newsData?.length > 0) {
+    // ── 地緣政治警報（優先呈現）─────────────────────────────────
+    const geoNews = NewsService.extractGeopoliticalAlerts(newsData);
+    if (geoNews.length > 0) {
+      context += `【🚨 地緣政治 & 突發事件警報（高影響力新聞，必須優先分析）】\n`;
+      context += `⚠️ 以下事件可能對台股、亞股、原油、黃金產生直接衝擊，請務必在報告開頭詳細評估：\n`;
+      geoNews.slice(0, 8).forEach((n, i) => {
+        context += `${i + 1}. 🔴 [${n.source}] ${n.title}\n`;
+        if (n.description) context += `   摘要：${n.description.substring(0, 120)}\n`;
+      });
+      context += '\n';
+    }
+
+    // ── 財經新聞 ──────────────────────────────────────────────
+    const finNews = (newsData || []).filter(n => !n.isGeopolitical);
+    if (finNews.length > 0) {
       context += `【最新國際財經新聞】\n`;
-      newsData.slice(0, 8).forEach((n, i) => {
+      finNews.slice(0, 10).forEach((n, i) => {
         context += `${i + 1}. [${n.source}] ${n.title}\n`;
-        if (n.description) context += `   ${n.description.substring(0, 80)}\n`;
+        if (n.description) context += `   ${n.description.substring(0, 100)}\n`;
       });
       context += '\n';
     }
@@ -397,8 +460,8 @@ class GeminiAI {
     context += `- 中國：中美貿易關係、中國經濟數據、紅色供應鏈壓力\n`;
     context += `- 台灣本地：外資買賣超、融資餘額、主力動向、台幣匯率\n`;
     context += `- 產業鏈：AI晶片需求、HBM記憶體、CoWoS先進封裝、電動車\n`;
-    context += `- 地緣政治：台海情勢、美中科技戰、出口管制\n`;
-    context += `- 商品：原油價格、銅價、DRAM現貨報價\n\n`;
+    context += `- 地緣政治：台海情勢、美中科技戰、出口管制、中東衝突（油價）\n`;
+    context += `- 商品：原油價格（地緣政治敏感）、銅價、黃金（避險需求）、DRAM現貨報價\n\n`;
 
     return context;
   }
@@ -439,29 +502,40 @@ class GeminiAI {
   // One-shot analysis for market overview tab
   static async analyzeMarket(stockData, newsData) {
     const systemContext = this.buildSystemContext(stockData, newsData);
+    const geoAlerts = NewsService.extractGeopoliticalAlerts(newsData);
+    const hasGeoAlert = geoAlerts.length > 0;
+
     const prompt = systemContext + `
 請根據以上資訊，提供一份完整的台股走勢分析報告，內容必須包含：
-
+${hasGeoAlert ? `
+0. 🚨 **地緣政治突發警報**（⚠️ 本次分析最高優先事項）
+   - 逐一說明上方「地緣政治警報」中每則事件的發展背景
+   - 評估對台股、亞股、全球市場的即時衝擊（利多/利空？影響程度？）
+   - 受影響的關鍵產業（軍工、能源、航運、科技等）
+   - 投資人應如何因應此類突發事件
+` : ''}
 1. 📊 **大盤走勢評估**
-   - 當前大盤表現分析（漲跌原因）
+   - 當前大盤表現分析（漲跌原因，是否受地緣政治衝擊？）
    - 量能意義解讀
 
 2. 🔥 **重點個股分析**（選 3-5 檔）
    - 各股走勢分析
    - 產業類股表現
 
-3. 🌍 **國際情勢影響**（必須涵蓋：Fed、美股、日圓、中美關係、地緣政治）
+3. 🌍 **國際情勢影響**（必須涵蓋：Fed、美股、日圓、中美關係、地緣政治衝突）
+   - 特別說明任何軍事衝突、制裁、地緣政治緊張對亞洲市場的傳導機制
+   - 避險資產（黃金、美元、日圓）的動向分析
 
 4. 📈 **短期走勢預測**（1-5 個交易日）
    - 樂觀情境（需要哪些條件）
-   - 悲觀情境（風險因素）
+   - 悲觀情境（含地緣政治風險升溫的可能影響）
    - 支撐位與壓力位
 
 5. 💡 **操作建議**
    - 積極型投資人建議
    - 穩健型投資人建議
    - 保守型投資人建議
-   - 主要風險事項
+   - 主要風險事項（含地緣政治黑天鵝風險）
 
 ⚠️ 請在報告末尾附上免責聲明，說明此分析僅供參考，不構成投資建議，投資人應自行評估風險。
 
@@ -652,19 +726,42 @@ class Dashboard {
       container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📰</div><div class="empty-state-text">暫無新聞</div></div>';
       return;
     }
-    const tags = (title) => {
-      const map = { '半導體': ['半導體','晶片','TSMC','台積電'], 'AI': ['AI','人工智慧','ChatGPT'], '央行': ['央行','Fed','聯準會','利率'], '中國': ['中國','China','北京'], '原油': ['原油','oil','石油'], '電動車': ['電動車','EV','Tesla'] };
-      return Object.entries(map).filter(([, kws]) => kws.some(kw => title.toLowerCase().includes(kw.toLowerCase()))).map(([tag]) => tag).slice(0, 2);
+    const tags = (item) => {
+      const title = item.title || '';
+      const result = [];
+      // 地緣政治標籤（優先）
+      if (item.isGeopolitical) result.push({ label: '⚡地緣政治', cls: 'news-tag geo' });
+      // 財經關鍵字標籤
+      const map = {
+        '半導體': ['半導體', '晶片', 'TSMC', '台積電', 'semiconductor'],
+        'AI': ['AI', '人工智慧', 'ChatGPT', 'artificial intelligence'],
+        '央行/利率': ['央行', 'Fed', '聯準會', '利率', 'interest rate'],
+        '中國': ['中國', 'China', '北京', 'Beijing'],
+        '原油': ['原油', 'oil', '石油', 'crude'],
+        '電動車': ['電動車', 'EV', 'Tesla'],
+        '軍事': ['attack', 'strike', 'missile', 'military', '攻擊', '導彈', '軍事', 'airstrike'],
+        '制裁': ['sanction', '制裁'],
+      };
+      Object.entries(map).forEach(([tag, kws]) => {
+        if (kws.some(kw => title.toLowerCase().includes(kw.toLowerCase()))) {
+          result.push({ label: tag, cls: 'news-tag' });
+        }
+      });
+      return result.slice(0, 3);
     };
-    container.innerHTML = news.map(item => `
-      <a class="news-item" href="${item.link}" target="_blank" rel="noopener">
-        <div class="news-source">${item.source}</div>
+    container.innerHTML = news.map(item => {
+      const itemTags = tags(item);
+      const isAlert = item.isGeopolitical;
+      return `
+      <a class="news-item${isAlert ? ' news-item-alert' : ''}" href="${item.link}" target="_blank" rel="noopener">
+        <div class="news-source">${isAlert ? '🔴 ' : ''}${item.source}</div>
         <div class="news-title">${item.title}</div>
         <div class="news-meta">
           <span>${Utils.timeAgo(item.pubDate)}</span>
-          ${tags(item.title).map(t => `<span class="news-tag">${t}</span>`).join('')}
+          ${itemTags.map(t => `<span class="${t.cls}">${t.label}</span>`).join('')}
         </div>
-      </a>`).join('');
+      </a>`;
+    }).join('');
   }
 
   updateMarketStatus() {
@@ -1097,7 +1194,7 @@ class ConversationSidebar {
     } catch { Toast.show('刪除失敗', 'error'); }
   }
 
-  _esc(t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  _esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 }
 
 // ============================================
@@ -1180,7 +1277,7 @@ class AIChatController {
     this.isLoading = true;
     this.setInputEnabled(false);
 
-    try { await ConversationAPI.addMessage(this.currentConvId, 'user', text); } catch {}
+    try { await ConversationAPI.addMessage(this.currentConvId, 'user', text); } catch { }
     await this.sidebar.refresh(); // 更新標題（後端自動命名）
 
     try {
@@ -1188,7 +1285,7 @@ class AIChatController {
       this.removeThinking();
       this.messages.push({ role: 'assistant', content: reply });
       this.renderMessages();
-      try { await ConversationAPI.addMessage(this.currentConvId, 'assistant', reply); } catch {}
+      try { await ConversationAPI.addMessage(this.currentConvId, 'assistant', reply); } catch { }
     } catch (err) {
       this.removeThinking();
       this.messages.push({ role: 'assistant', content: `❌ 發生錯誤：${err.message}` });
@@ -1242,7 +1339,7 @@ class AIChatController {
     document.getElementById('chatInput').disabled = !enabled;
     document.getElementById('chatSendBtn').disabled = !enabled;
   }
-  escapeHtml(text) { return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  escapeHtml(text) { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   sendPrompt(text) { document.getElementById('chatInput').value = text; this.send(); }
 }
 
@@ -1347,9 +1444,13 @@ class App {
     if (!ApiKeyManager.has()) document.getElementById('setupOverlay').classList.remove('hidden');
     else document.getElementById('setupOverlay').classList.add('hidden');
 
-    // Load initial data
-    await this.refreshAll();
+    // 啟動時只自動載入股票行情，新聞需手動點擊「重新整理新聞」
+    await this.refreshStocks();
+    this.dashboard.renderTime();
+    this.dashboard.updateMarketStatus();
     this.startAutoRefresh();
+    // 提示使用者手動抓取新聞
+    this._showNewsPrompt();
   }
 
   bindCommonEvents() {
@@ -1359,8 +1460,26 @@ class App {
     document.getElementById('apiKeyInput').addEventListener('keydown', e => { if (e.key === 'Enter') this.saveApiKey(); });
 
     document.getElementById('refreshStocksBtn').addEventListener('click', () => this.refreshStocks());
+    // 新聞按鈕：純手動，不會被定時器觸發
     document.getElementById('refreshNewsBtn').addEventListener('click', () => this.refreshNews());
     document.getElementById('analyzeBtn').addEventListener('click', () => this.runMarketAnalysis());
+  }
+
+  // 啟動時在新聞區顯示「請手動點擊抓取」提示
+  _showNewsPrompt() {
+    const list = document.getElementById('newsList');
+    if (list) {
+      list.innerHTML = `
+        <div class="empty-state" style="padding:2.5rem 1rem;">
+          <div class="empty-state-icon">📰</div>
+          <div class="empty-state-text">
+            新聞尚未載入<br>
+            <span style="font-size:0.82rem;color:var(--text-tertiary);margin-top:0.4rem;display:block;">
+              點擊右上角「🔄 重新整理新聞」按鈕，<br>從 7 個新聞來源手動抓取最新資訊
+            </span>
+          </div>
+        </div>`;
+    }
   }
 
   saveApiKey() {
@@ -1381,11 +1500,11 @@ class App {
     document.getElementById('apiKeyInput').value = ApiKeyManager.get();
   }
 
+  // 只刷新股票行情（供自動定時器使用）
   async refreshAll() {
-    await Promise.all([this.refreshStocks(), this.refreshNews()]);
+    await this.refreshStocks();
     this.dashboard.renderTime();
     this.dashboard.updateMarketStatus();
-    document.getElementById('chatContextText').textContent = `AI 已載入台股即時數據 (${Utils.timestamp()}) 與國際新聞作為分析背景`;
   }
 
   async refreshStocks() {
@@ -1403,12 +1522,58 @@ class App {
     }
   }
 
+  // ⚠️ 新聞為純手動觸發，不會被自動定時器呼叫
+  // 60 秒冷卻期，防止連點造成 rss2json API 額度爆掉
   async refreshNews() {
+    const btn = document.getElementById('refreshNewsBtn');
+    const lastFetchKey = '_newsLastFetch';
+    const cooldown = 60000; // 60 秒冷卻
+
+    const last = parseInt(sessionStorage.getItem(lastFetchKey) || '0', 10);
+    const elapsed = Date.now() - last;
+    if (elapsed < cooldown) {
+      const remain = Math.ceil((cooldown - elapsed) / 1000);
+      Toast.show(`新聞剛剛已抓取，請等待 ${remain} 秒後再試`, 'warning', 3000);
+      return;
+    }
+
+    // Loading 狀態
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ 抓取中...';
+    }
+    document.getElementById('newsList').innerHTML =
+      '<div class="empty-state"><div class="ai-loading-dots"><span></span><span></span><span></span></div><div class="empty-state-text" style="margin-top:0.75rem;">正在從 7 個新聞來源抓取資料...</div></div>';
+
     try {
       const news = await NewsService.fetchNews();
       this.dashboard.newsData = news;
       this.dashboard.renderNews(news);
-    } catch {}
+      sessionStorage.setItem(lastFetchKey, String(Date.now()));
+      // 更新 chatContextText 顯示新聞已刷新
+      document.getElementById('chatContextText').textContent =
+        `AI 已載入台股即時數據與國際新聞（新聞更新：${Utils.timestamp()}）`;
+      // 更新按鈕上的最後更新時間
+      this._updateNewsBtnLabel();
+      Toast.show(`新聞已更新，共 ${news.length} 則（含地緣政治警報）`, 'success');
+    } catch (err) {
+      document.getElementById('newsList').innerHTML =
+        '<div class="empty-state"><div class="empty-state-icon">❌</div><div class="empty-state-text">抓取失敗，請稍後再試</div></div>';
+      Toast.show('新聞抓取失敗：' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '🔄 重新整理新聞';
+      }
+    }
+  }
+
+  _updateNewsBtnLabel() {
+    const btn = document.getElementById('refreshNewsBtn');
+    if (!btn) return;
+    const now = new Date();
+    const hm = now.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+    btn.title = `上次更新：${hm}（每次點擊消耗 7 次 API 額度）`;
   }
 
   async runMarketAnalysis() {
@@ -1455,9 +1620,10 @@ class App {
     setTimeout(() => this.chatController.sendPrompt(prompt), 100);
   }
 
+  // 只有股票行情自動定時刷新，新聞完全不在此範圍內
   startAutoRefresh() {
     if (this.refreshInterval) clearInterval(this.refreshInterval);
-    this.refreshInterval = setInterval(() => this.refreshAll(), CONFIG.REFRESH_INTERVAL);
+    this.refreshInterval = setInterval(() => this.refreshAll(), CONFIG.STOCK_REFRESH_INTERVAL);
   }
 }
 

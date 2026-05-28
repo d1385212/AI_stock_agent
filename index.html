@@ -158,12 +158,14 @@
           </div>
         </div>
 
-        <!-- International News -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title"><span class="icon">🌍</span> 國際財經時事</div>
-            <button class="btn btn-ghost" id="refreshNewsBtn">🔄 刷新</button>
+            <div class="card-title"><span class="icon">🌍</span> 國際財經時事
+              <span style="font-size:0.68rem;font-weight:400;color:var(--text-tertiary);margin-left:6px;">（手動更新）</span>
+            </div>
+            <button class="btn btn-ghost" id="refreshNewsBtn" title="每次點擊消耗 7 次 API 額度，每日點擊 40 次以內安全" style="gap:6px;font-weight:600;">🔄 重新整理新聞</button>
           </div>
+
           <div class="card-body" style="padding:0 1.5rem;">
             <div class="news-list" id="newsList">
               <div class="empty-state"><div class="empty-state-icon">📰</div><div>載入新聞中...</div></div>

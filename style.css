@@ -706,6 +706,49 @@ body::before {
   font-weight: 600;
 }
 
+/* 地緣政治警報標籤 */
+.news-tag.geo {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  animation: geoPulse 2s ease-in-out infinite;
+}
+
+@keyframes geoPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}
+
+/* 地緣政治警報新聞項目 */
+.news-item-alert {
+  border-color: rgba(239, 68, 68, 0.25) !important;
+  background: rgba(239, 68, 68, 0.04) !important;
+  position: relative;
+}
+
+.news-item-alert::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, #ef4444, #dc2626);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.news-item-alert:hover {
+  border-color: rgba(239, 68, 68, 0.45) !important;
+  background: rgba(239, 68, 68, 0.08) !important;
+}
+
+.news-item-alert .news-source {
+  color: #f87171 !important;
+}
+
+.news-item-alert .news-title {
+  color: #fca5a5;
+}
+
 /* ---------- AI Analysis Section ---------- */
 .ai-section {
   margin-bottom: 1.5rem;
